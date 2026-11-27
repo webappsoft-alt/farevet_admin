@@ -6,6 +6,8 @@ import { Container, Nav, Navbar } from 'react-bootstrap';
 import { MdMenu } from 'react-icons/md';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { arrowdown, logofarevet } from '../icons/icon';
+import AssignmentBell from '../careNavigator/AssignmentBell';
+import { getAdminRole, ROLE_VET } from '../../lib/adminPermissions';
 
 const NavHeader = ({ broken, setToggled, toggled }) => {
     const navigate = useNavigate();
@@ -17,6 +19,9 @@ const NavHeader = ({ broken, setToggled, toggled }) => {
         const path = parts[0];
         if (!path || path === 'dashboard') return 'Dashboard';
         if (path === 'chat') return 'Messages';
+        if (path === 'my-work') return 'My Work';
+        if (path === 'ask-farevet-chat') return 'Ask FareVet Chat';
+        if (path === 'reports-savings') return 'Reports & Savings';
         if (path === 'change-password') return 'Settings';
         if (path === 'reward') {
             if (parts[1] === 'items') return 'Items';
@@ -49,7 +54,8 @@ const NavHeader = ({ broken, setToggled, toggled }) => {
                         <h4 className="text-xl inter_semibold text-gray-800 m-0 ">{getPageName(location.pathname)}</h4>
                     </div>
                     <Nav className="ms-auto flex">
-                        <div className='flex justify-center w-full items-center'>
+                        <div className='flex justify-center w-full items-center gap-3'>
+                            {getAdminRole() !== ROLE_VET ? <AssignmentBell /> : null}
                             <Menu as="div" className="relative">
                                 <Menu.Button className="relative flex items-center no-underline gap-2">
                                     <img src={logofarevet} style={{ height: "30px", width: '30px', borderRadius: '50%' }} alt="" />

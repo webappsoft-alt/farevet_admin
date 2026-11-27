@@ -4,7 +4,7 @@ import { Menu, MenuItem, Sidebar, SubMenu } from "react-pro-sidebar";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Menu as DropdownMenu, Transition } from '@headlessui/react';
 import { message } from 'antd';
-import { getStoredAdmin, parsePermittedPages } from "../../lib/adminSession";
+import { getStoredAdmin } from "../../lib/adminSession";
 import {
   HiOutlineSquares2X2,
   HiOutlineUsers,
@@ -38,7 +38,22 @@ import {
   HiOutlineBriefcase,
   HiOutlineChevronUpDown,
   HiOutlineArrowRightOnRectangle,
+  HiOutlineClipboardDocumentList,
+  HiOutlineArchiveBox,
+  HiOutlinePhone,
+  HiOutlineChartPie,
+  HiOutlineChatBubbleLeftEllipsis,
 } from "react-icons/hi2";
+import {
+  ROLE_MAIN,
+  ROLE_VET,
+  getAdminRole,
+  getAllowedPages,
+  getCurrentStaff,
+  getRoleLabel,
+} from "../../lib/adminPermissions";
+import useWorkItems, { countMine } from "../careNavigator/useWorkItems";
+import "../careNavigator/careNavigator.scss";
 import { useAuth } from "../authRoutes/useAuth";
 import { logofarevet } from "../icons/icon";
 import { apiRequest } from "../../api/auth_api";
@@ -48,7 +63,7 @@ const SIDEBAR_WIDTH = "220px";
 
 /** Group order + labels must match `item.items` for sub_admin filtering. */
 const MENU_SECTION_CONFIG = [
-  { heading: "Overview", itemLabels: ["Dashboard"] },
+  { heading: "Overview", itemLabels: ["My Work", "Closed Cases", "Dashboard"] },
   { heading: "Partners", itemLabels: ["Partner Management", "Intelligence Reports"] },
   {
     heading: "Users & roles",
@@ -85,7 +100,10 @@ const MENU_SECTION_CONFIG = [
   {
     heading: "Requests & support",
     itemLabels: [
+      "Ask FareVet Chat",
       "Quotes",
+      "Callbacks",
+      "Reports & Savings",
       "Fund Campaign",
       "Services Budget",
       "FareVet Intelligence Report",
@@ -160,6 +178,19 @@ function SidebarCountBadge({ count }) {
 function getSidebarBadgeCount(unseenCounts, apiKey) {
   if (!apiKey || !unseenCounts) return 0;
   return parseInt(unseenCounts[apiKey], 10) || 0;
+}
+
+/** Open cases assigned to the logged-in staff member (chats, quotes, callbacks). */
+function MyWorkCounter() {
+  const { items } = useWorkItems({ includeQuotes: true });
+  const count = countMine(items, getCurrentStaff().id);
+  return <span className="cn-nav-counter">{count}</span>;
+}
+
+/** Active-state override for items that share a path (My Work vs Closed Cases). */
+function isItemActive(item, location, isChildPath) {
+  if (typeof item.isActive === "function") return item.isActive(location);
+  return isChildPath(item.path, location.pathname);
 }
 
 function SidebarNavIcon({ Icon, active, subtle }) {
@@ -251,28 +282,29 @@ function renderMenuRow(
     );
   }
 
+  const active = isItemActive(item, location, isChildPath);
+  const target = item.search ? `${item.path}${item.search}` : item.path;
   return (
     <MenuItem
-      key={key}
-      component={<Link to={item.path} />}
+      key={item.search ? `${key}${item.search}` : key}
+      component={<Link to={target} />}
       onClick={() =>
-        handleLinkClick(item.path || item.items, item.path, item.tableName)
+        handleLinkClick(item.path || item.items, target, item.tableName)
       }
-      className={`inter_semibold mb-0.5 rounded-lg ${isChildPath(item.path, location.pathname)
+      className={`inter_semibold mb-0.5 rounded-lg ${active
         ? "sidebar-farevet-item-active bg_primary text_white"
         : "text_secondary"
         }`}
     >
       <div className="flex w-full items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <SidebarNavIcon
-            Icon={item.Icon}
-            active={isChildPath(item.path, location.pathname)}
-          />
+          <SidebarNavIcon Icon={item.Icon} active={active} />
           <span className="inter_semibold sidebar-farevet-item-label truncate">
             {item.items}
           </span>
         </div>
+        {item.counter === "myWork" ? <MyWorkCounter /> : null}
+        {item.hint ? <span className="cn-nav-hint">{item.hint}</span> : null}
         {item.badge &&
           item.items !== "Chat" &&
           (() => {
@@ -299,14 +331,9 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
   const profileName = adminData.name || adminData.first_name || "Admin";
   const profileEmail = adminData.email || "admin@farevet.com";
 
-  let displayRole = "Admin";
-  if (user_type === "vet") {
-    displayRole = adminData?.profession || "Vet";
-  } else if (adminData?.admin_type === "main") {
-    displayRole = "CEO · FareVet";
-  } else if (adminData?.admin_type === "sub_admin") {
-    displayRole = "Sub Admin · FareVet";
-  }
+  const role = getAdminRole(adminData, user_type);
+  const displayRole =
+    role === ROLE_VET ? adminData?.profession || "Vet" : getRoleLabel(role);
 
   const handleLogout = () => {
     window.localStorage.removeItem("isLogin_farevet_admin");
@@ -487,9 +514,47 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
   const menuItems2 = [
     {
       badge: false,
+      Icon: HiOutlineClipboardDocumentList,
+      items: "My Work",
+      path: "/my-work",
+      counter: "myWork",
+      isActive: (loc) =>
+        loc.pathname === "/my-work" &&
+        new URLSearchParams(loc.search).get("filter") !== "Closed",
+    },
+    {
+      badge: false,
+      Icon: HiOutlineArchiveBox,
+      items: "Closed Cases",
+      path: "/my-work",
+      search: "?filter=Closed",
+      isActive: (loc) =>
+        loc.pathname === "/my-work" &&
+        new URLSearchParams(loc.search).get("filter") === "Closed",
+    },
+    {
+      badge: false,
       Icon: HiOutlineSquares2X2,
       items: "Dashboard",
       path: "/dashboard",
+    },
+    {
+      badge: false,
+      Icon: HiOutlineChatBubbleLeftEllipsis,
+      items: "Ask FareVet Chat",
+      path: "/ask-farevet-chat",
+    },
+    {
+      badge: false,
+      Icon: HiOutlinePhone,
+      items: "Callbacks",
+      path: "/callbacks",
+    },
+    {
+      badge: false,
+      Icon: HiOutlineChartPie,
+      items: "Reports & Savings",
+      path: "/reports-savings",
     },
     {
       badge: false,
@@ -652,6 +717,7 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
       items: "Quotes",
       path: "/quotes",
       tableName: "quotes",
+      hint: "Concierge",
     },
     {
       badge: true,
@@ -719,25 +785,21 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
     },
   ];
 
+  // Role resolution lives in lib/adminPermissions. Only "main" gets the full
+  // menu; every other admin_type (sub_admin, care navigator, or unknown) is
+  // limited to its permitted pages — there is no fallthrough to the full menu.
   let menuItems;
-  if (adminData && adminData.admin_type === "sub_admin") {
-    const parsedPages = parsePermittedPages(adminData.pages);
+  if (role === ROLE_MAIN) {
+    menuItems = menuItems2;
+  } else if (role !== ROLE_VET) {
+    const allowedPages = getAllowedPages(adminData, role) || [];
     menuItems = menuItems2.filter((item) => {
-      if (parsedPages.includes(item.items)) return true;
+      if (allowedPages.includes(item.items)) return true;
       return (item.subItems || []).some((subItem) =>
-        parsedPages.includes(subItem.label),
+        allowedPages.includes(subItem.label),
       );
     });
-    // Account items every logged-in sub-admin needs, even with no pages assigned
-    const alwaysAllowed = ["Dashboard", "Change Password"];
-    menuItems2.forEach((item) => {
-      if (alwaysAllowed.includes(item.items) && !menuItems.includes(item)) {
-        menuItems.push(item);
-      }
-    });
-  } else if (adminData && adminData?.admin_type === "main") {
-    menuItems = menuItems2;
-  } else if (user_type === "vet") {
+  } else {
     menuItems = [
       {
         badge: false,
@@ -752,10 +814,6 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
         path: "/chat",
       },
     ];
-  }
-
-  if (!menuItems) {
-    menuItems = menuItems2;
   }
 
   const navSections = useMemo(() => {

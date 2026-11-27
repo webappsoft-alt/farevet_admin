@@ -8,36 +8,18 @@ import { apiRequest } from "../../api/auth_api";
 import ProductTable from '../DataTable/productTable';
 import { edit2, trash } from "../icons/icon";
 import { parsePermittedPages } from "../../lib/adminSession";
+import { CARE_NAVIGATOR_PAGES, PAGE_PERMISSION_OPTIONS } from "../../lib/adminPermissions";
 
-const pagesOptions = [
-  { value: "Dashboard", label: "Dashboard" },
-  { value: "Individual Users", label: "Individual Users" },
-  { value: "Vets", label: "Vets" },
-  { value: "Services List", label: "Services List" },
-  { value: "Services", label: "Services" },
-  { value: "Business", label: "Business" },
-  { value: "Claim Business", label: "Claim Business" },
-  { value: "Reported Cost", label: "Reported Cost" },
-  { value: "Sub Admin", label: "Sub Admin" },
-  { value: "Application", label: "Application" },
-  { value: "Appointments", label: "Appointments" },
-  { value: "Deals", label: "Deals" },
-  { value: "Pet Insurance", label: "Pet Insurance" },
-  { value: "Charity", label: "Charity" },
-  { value: "Financing", label: "Financing" },
-  { value: "Clinics", label: "Clinics" },
-  { value: "Community", label: "Community" },
-  { value: "Community Reports", label: "Community Reports" },
-  { value: "Community Messages", label: "Community Messages" },
-  { value: "Emergency", label: "Emergency" },
-  { value: "Quotes", label: "Quotes" },
-  { value: "Fund Campaign", label: "Fund Campaign" },
-  { value: "Services Budget", label: "Services Budget" },
-  { value: "FareVet Intelligence Report", label: "FareVet Intelligence Report" },
-  { value: "Customer Support", label: "Customer Support" },
-  { value: "Chat", label: "Chat" },
-  { value: "Change Password", label: "Change Password" }
+// Labels come from lib/adminPermissions so they always match sidebar items and
+// route guards. (Legacy "Charity" / "Financing" / "Clinics" matched no page.)
+const pagesOptions = PAGE_PERMISSION_OPTIONS;
+
+const ROLE_OPTIONS = [
+  { value: "sub_admin", label: "Sub Admin (custom pages)" },
+  { value: "care_navigator", label: "FareVet Care Navigator" },
 ];
+
+const roleFromPages = (pages) => (pages.includes("My Work") ? "care_navigator" : "sub_admin");
 const SubAdmin = () => {
   // states-------
   const [isProcessing, setIsProcessing] = useState(false);
@@ -51,10 +33,28 @@ const SubAdmin = () => {
   const [modalOpen, setModalOpen] = useState(false)
   const [selectedItem2, setselectedItem2] = useState(null);
   const [isEditMode, setIsEditMode] = useState(false);
+  const [role, setRole] = useState("sub_admin");
   const [form] = Form.useForm();
 
   const handleChange = (selectedOption) => {
-    setselectPages(selectedOption);
+    const next = selectedOption || [];
+    setselectPages(next);
+    setRole(roleFromPages(next.map((o) => o.value)));
+  };
+
+  // Care Navigator = a sub-admin with the navigator page preset. admin_type stays
+  // "sub_admin" so the existing api.php add/update/list and quote assignment keep working.
+  // TODO: Connect api.php — add an `admin_role` column if roles need to diverge further.
+  const handleRoleChange = (event) => {
+    const nextRole = event.target.value;
+    setRole(nextRole);
+    if (nextRole === "care_navigator") {
+      const current = (selectPages || []).map((o) => o.value);
+      const merged = Array.from(new Set([...CARE_NAVIGATOR_PAGES, ...current]));
+      setselectPages(merged.map((page) => ({ value: page, label: page })));
+    } else {
+      setselectPages((selectPages || []).filter((o) => !CARE_NAVIGATOR_PAGES.includes(o.value) || o.value === "Quotes"));
+    }
   };
 
   useEffect(() => {
@@ -62,6 +62,7 @@ const SubAdmin = () => {
       const parsedPages = parsePermittedPages(selectedItem2.pages);
       const formattedPages = parsedPages.map(page => ({ value: page, label: page }));
       setselectPages(formattedPages);
+      setRole(roleFromPages(parsedPages));
       form.setFieldsValue({
         email: selectedItem2?.email,
       });
@@ -73,6 +74,7 @@ const SubAdmin = () => {
         pages: [],
       })
       setIsEditMode(false);
+      setRole("sub_admin");
     }
   }, [selectedItem2, form]);
 
@@ -217,6 +219,18 @@ const SubAdmin = () => {
       selector: (row) => row?.email || 'example@example.com',
     },
     {
+      name: "Role",
+      minwidth: "160px",
+      cell: (row) =>
+        roleFromPages(parsePermittedPages(row.pages)) === "care_navigator" ? (
+          <span className="plusJakara_semibold" style={{ color: "#7222cf", background: "#efe3ff", borderRadius: 20, padding: "2px 9px", fontSize: 12 }}>
+            FareVet Care Navigator
+          </span>
+        ) : (
+          <span className="plusJakara_medium" style={{ color: "#5c6377", fontSize: 12 }}>Sub Admin</span>
+        ),
+    },
+    {
       name: "Pages",
       allowoverflow: true,
       noSort: true,
@@ -347,6 +361,7 @@ const SubAdmin = () => {
           })
           setIsEditMode(false)
           setselectPages([])
+          setRole("sub_admin")
         }}
         footer={null}
         maskClosable={false}
@@ -404,6 +419,25 @@ const SubAdmin = () => {
                 />
               </Form.Item>
             </>}
+            <span className="plusJakara_medium">Role</span>
+            <select
+              className="form-select mb-3 mt-1 plusJakara_regular"
+              value={role}
+              onChange={handleRoleChange}
+              aria-label="Role"
+            >
+              {ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {role === "care_navigator" ? (
+              <p className="plusJakara_regular" style={{ fontSize: 12, color: "#6a38a0", marginTop: -6 }}>
+                Care Navigators land on My Work and see only: {CARE_NAVIGATOR_PAGES.join(", ")} (plus Dashboard and
+                Change Password). Add or remove pages below.
+              </p>
+            ) : null}
             <span className="plusJakara_medium">Select Pages</span>
             <Select
               options={pagesOptions}

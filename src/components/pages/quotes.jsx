@@ -2,7 +2,8 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 /* eslint-disable no-unused-vars */
 import { Modal, Select, message, Image } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { FaPhone } from "react-icons/fa6";
 import { apiRequest } from "../../api/auth_api";
 import Spinner from "../Spinner";
@@ -10,6 +11,22 @@ import moment from "moment";
 
 import { Send } from "react-feather";
 import { messageicon } from "../icons/icon";
+import {
+  addQuoteReport,
+  pushAssignmentNotification,
+  updateQuoteStatusAndAssignee,
+  useCareNavigatorStore,
+} from "../../api/careNavigatorApi";
+import SavingsReportModal from "../careNavigator/SavingsReportModal";
+import { refreshWorkQuotes } from "../careNavigator/useWorkItems";
+import { getCurrentStaff } from "../../lib/adminPermissions";
+import {
+  QUOTE_STATUSES,
+  latestSavingsReport,
+  money,
+  savingsTotals,
+} from "../../lib/careNavigator";
+import "../careNavigator/careNavigator.scss";
 const { Option } = Select;
 
 const Quotes = () => {
@@ -27,6 +44,17 @@ const Quotes = () => {
   const [messageModalOpen, setMessageModalOpen] = useState(false);
   const [messageText, setMessageText] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
+  // Care Navigator additions
+  const [totalQuotes, setTotalQuotes] = useState(0);
+  const [reportQuote, setReportQuote] = useState(null);
+  const [manageQuote, setManageQuote] = useState(null);
+  const [manageStatus, setManageStatus] = useState("");
+  const [manageAssignee, setManageAssignee] = useState("");
+  const [manageSaving, setManageSaving] = useState(false);
+  const [highlightId, setHighlightId] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { quoteReports } = useCareNavigatorStore();
+  const me = getCurrentStaff();
 
   const fieldMappings = [
     { key: "procedure_of", title: "What procedure does your pet need?" },
@@ -118,6 +146,7 @@ const Quotes = () => {
         const totalCount = res?.count || 0;
         const pageCount = Math.ceil(totalCount / 10);
         setCount(pageCount);
+        setTotalQuotes(Number(totalCount) || res.data.length);
       }
       setIsProcessing(false);
     } catch (error) {
@@ -125,6 +154,78 @@ const Quotes = () => {
       setIsProcessing(false);
     }
   };
+
+  /* ---------------- Care Navigator: savings + status/assign ---------------- */
+
+  const reportsFor = (quote) => quoteReports[String(quote?.id)] || [];
+
+  const quoteSummary = useMemo(() => {
+    const t = savingsTotals(Object.values(quoteReports || {}));
+    return [
+      ["Concierge submissions", String(totalQuotes || categories.length)],
+      ["Private navigator reports", String(t.reports)],
+      ["Potential savings", money(t.potential)],
+      ["Confirmed savings", money(t.confirmed)],
+    ];
+  }, [quoteReports, totalQuotes, categories.length]);
+
+  const openManage = (quote) => {
+    setManageQuote(quote);
+    setManageStatus(quote?.quote_status || "un_assign");
+    setManageAssignee(quote?.sub_admin_id && quote.sub_admin_id !== "0" ? String(quote.sub_admin_id) : "");
+  };
+
+  const notifyQuoteAssignee = (quote, assigneeId) => {
+    if (!assigneeId) return;
+    const assignee = subAdmins.find((s) => String(s.id) === String(assigneeId));
+    pushAssignmentNotification({
+      kind: "Concierge",
+      caseId: `#${quote?.id}`,
+      name: quote?.user?.name || "Member",
+      fromName: me.name,
+      toId: assigneeId,
+      toName: assignee?.name || assignee?.email || "",
+      link: `/quotes?quote=${quote?.id}`,
+    });
+  };
+
+  const handleManageSave = async () => {
+    if (!manageQuote) return;
+    setManageSaving(true);
+    const previous = manageQuote?.sub_admin_id && manageQuote.sub_admin_id !== "0" ? String(manageQuote.sub_admin_id) : "";
+    const ok = await updateQuoteStatusAndAssignee({
+      quoteId: manageQuote.id,
+      status: manageStatus,
+      // Only main admins can reassign; sub-admins keep the current owner.
+      subAdminId: isSubAdmin ? undefined : manageAssignee,
+    });
+    setManageSaving(false);
+    if (!ok) {
+      message.error("Update failed");
+      return;
+    }
+    if (!isSubAdmin && manageAssignee !== previous) notifyQuoteAssignee(manageQuote, manageAssignee);
+    message.success("Quote status and assignment saved");
+    setManageQuote(null);
+    handleFetchBusiness();
+    refreshWorkQuotes();
+  };
+
+  // Deep link from My Work / notifications: /quotes?quote=<id>
+  const deepLinkQuoteId = searchParams.get("quote") || "";
+  useEffect(() => {
+    if (!deepLinkQuoteId || isProcessing) return;
+    const quote = categories.find((q) => String(q?.id) === String(deepLinkQuoteId));
+    if (!quote) return;
+    setHighlightId(String(quote.id));
+    openManage(quote);
+    setTimeout(() => {
+      document.getElementById(`quote-card-${quote.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    const next = new URLSearchParams(searchParams);
+    next.delete("quote");
+    setSearchParams(next, { replace: true });
+  }, [deepLinkQuoteId, categories, isProcessing]);
 
   // Handle Assign Button Click (Only for Main Admin)
   const handleAssignClick = (quote) => {
@@ -150,6 +251,8 @@ const Quotes = () => {
 
       const res = await apiRequest({ body });
       if (res) {
+        notifyQuoteAssignee(selectedQuote, String(subAdminId));
+        refreshWorkQuotes();
         message.success("Quote assigned to sub-admin successfully");
         setAssignModalOpen(false);
         setSelectedQuote(null);
@@ -366,10 +469,13 @@ const Quotes = () => {
     const subCategories = safeParse(quote?.sub_categories);
     const subCategoriesList = Array.isArray(subCategories) ? subCategories : [];
 
+    const reports = reportsFor(quote);
+    const lastSaving = latestSavingsReport(reports);
+
     return (
-      <div className="col-lg-4 col-md-6 col-sm-12 mb-4">
+      <div className="col-lg-4 col-md-6 col-sm-12 mb-4" id={`quote-card-${quote?.id}`}>
         <div
-          className="card h-100 quote-card-hover"
+          className={`card h-100 quote-card-hover ${highlightId === String(quote?.id) ? "cn-quote-highlight" : ""}`}
           style={{
             boxShadow: "0 4px 12px rgba(0,0,0,0.05)",
             border: "1px solid #e9ecef",
@@ -791,6 +897,31 @@ const Quotes = () => {
                 })}
               </div>
             </div>
+
+            {/* Care Navigator: savings summary + actions */}
+            <div className="mt-auto">
+              <div className="cn-quote-results">
+                <div>
+                  <strong>
+                    {lastSaving
+                      ? lastSaving.outcome === "confirmed"
+                        ? "Confirmed savings"
+                        : "Potential savings"
+                      : "Navigator Notes & Savings"}
+                  </strong>
+                  <small>{reports.length} saved report(s)</small>
+                </div>
+                <span>{lastSaving ? money(lastSaving.savings) : "—"}</span>
+              </div>
+              <div className="cn-quote-footer">
+                <button type="button" className="primary" onClick={() => setReportQuote(quote)}>
+                  Record Savings &amp; Notes
+                </button>
+                <button type="button" className="outline" onClick={() => openManage(quote)}>
+                  {isSubAdmin ? "Change Status" : "Change Status / Assign"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -844,6 +975,17 @@ const Quotes = () => {
               </span>
             )}
           </span>
+        </div>
+
+        <div className="cn-quotes-extras">
+          <div className="cn-stats" aria-label="Concierge outcome metrics">
+            {quoteSummary.map(([label, value]) => (
+              <div key={label}>
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </div>
+            ))}
+          </div>
         </div>
 
         {isProcessing ? (
@@ -1053,6 +1195,107 @@ const Quotes = () => {
           </div>
         </Modal>
       )}
+
+      {/* Record Savings & Navigator Notes (private, attached to the quote) */}
+      <SavingsReportModal
+        open={Boolean(reportQuote)}
+        onClose={() => setReportQuote(null)}
+        eyebrow="FAREVET CONCIERGE · INTERNAL RECORD"
+        title="Record Savings & Navigator Notes"
+        intro={
+          reportQuote
+            ? `Submission #${reportQuote.id} · ${reportQuote?.user?.name || "Member"} · ${resolveQuotePetInformation(reportQuote)?.name || "Pet"}. Reports are private and do not change the original member submission.`
+            : ""
+        }
+        initialService={reportQuote?.procedure_of || ""}
+        labels={{
+          service: "Procedure or service *",
+          original: "Original comparable quote ($)",
+          alternative: "Lower comparable quote ($)",
+          outcome: "Result type *",
+          clinic: "Clinic / pricing source",
+          problem: "Member's problem and internal notes *",
+          research: "Research completed, data checked and clinics called *",
+          findings: "Findings and next steps *",
+          evidence: "Supporting evidence / confirmation",
+        }}
+        history={reportQuote ? reportsFor(reportQuote) : []}
+        historyTitle="Reports for this Concierge request"
+        saveLabel="Save private report"
+        onSave={(report) => addQuoteReport(reportQuote.id, report)}
+      />
+
+      {/* Change Status / Assign (combined) */}
+      <Modal
+        open={Boolean(manageQuote)}
+        onCancel={() => setManageQuote(null)}
+        footer={null}
+        centered
+        title={<span className="plusJakara_semibold">Submission ID: #{manageQuote?.id}</span>}
+      >
+        {manageQuote ? (
+          <div className="plusJakara_regular" style={{ fontSize: 13 }}>
+            <p className="mb-1">
+              <strong>Member:</strong> {manageQuote?.user?.name} · {manageQuote?.user?.email}
+            </p>
+            <p className="mb-1">
+              <strong>Pet:</strong> {resolveQuotePetInformation(manageQuote)?.name || "N/A"}
+            </p>
+            <p className="mb-1">
+              <strong>Requested service:</strong> {manageQuote?.procedure_of || "N/A"}
+            </p>
+            <p className="mb-1">
+              <strong>Location:</strong> {manageQuote?.address || "N/A"}
+            </p>
+            <p className="mb-3">
+              <strong>Original quote:</strong> {manageQuote?.amount ? `$${manageQuote.amount}` : "Not provided"}
+            </p>
+            <label className="plusJakara_semibold d-block mb-1" htmlFor="cn-quote-status">
+              Change quote status
+            </label>
+            <select
+              id="cn-quote-status"
+              className="form-select mb-3"
+              value={manageStatus}
+              onChange={(e) => setManageStatus(e.target.value)}
+            >
+              {QUOTE_STATUSES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {!isSubAdmin ? (
+              <>
+                <label className="plusJakara_semibold d-block mb-1" htmlFor="cn-quote-owner">
+                  Assigned Care Navigator
+                </label>
+                <select
+                  id="cn-quote-owner"
+                  className="form-select mb-3"
+                  value={manageAssignee}
+                  onChange={(e) => setManageAssignee(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {subAdmins.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name || s.email || `Sub Admin #${s.id}`}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-primary w-100 plusJakara_medium"
+              onClick={handleManageSave}
+              disabled={manageSaving}
+            >
+              {manageSaving ? <Spinner size={14} color="inherit" /> : isSubAdmin ? "Save status" : "Save status & assignment"}
+            </button>
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Message Modal */}
       <Modal

@@ -8,6 +8,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Form, Input, message, Segmented } from 'antd'
 
 import { apiRequest } from '../../api/auth_api'
+import { getDefaultAdminPath } from '../../lib/adminPermissions'
 
 const DynomoLogin1 = () => {
     const [showPassword, setShowPassword] = useState(false);
@@ -44,7 +45,7 @@ const DynomoLogin1 = () => {
                         window.localStorage.setItem("user_type", type);
                         window.localStorage.setItem("login_farevet_formData", JSON.stringify(res));
                         message.success("Login Successfully!");
-                        navigate('/dashboard');
+                        navigate(getDefaultAdminPath());
                     } else {
                         const body2 = new FormData();
                         body2.append("type", "get_data");

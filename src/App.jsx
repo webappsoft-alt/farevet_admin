@@ -127,6 +127,11 @@ const ConciergeRequestDetail = lazy(() =>
 const FarevetIntelligence = lazy(() =>
   import("./components/pages/farevetIntelligence"),
 );
+// FareVet Care Navigator workflow
+const MyWork = lazy(() => import("./components/pages/myWork"));
+const AskFareVetChat = lazy(() => import("./components/pages/askFareVetChat"));
+const Callbacks = lazy(() => import("./components/pages/callbacks"));
+const ReportsSavings = lazy(() => import("./components/pages/reportsSavings"));
 
 const suspenseFallback = (
   <main className="h-screen flex flex-col justify-center items-center">
@@ -209,6 +214,10 @@ function App() {
       <Route path="/fund_campaign" element={<FundCampaign />} />
       <Route path="/pet_services_budget" element={<ServicesBudget />} />
       <Route path="/farevet-intelligence" element={<FarevetIntelligence />} />
+      <Route path="/my-work" element={<MyWork />} />
+      <Route path="/ask-farevet-chat" element={<AskFareVetChat />} />
+      <Route path="/callbacks" element={<Callbacks />} />
+      <Route path="/reports-savings" element={<ReportsSavings />} />
       <Route path="/sub-admin" element={<SubAdmin />} />
       <Route path="/change-password" element={<ChangePassword />} />
       <Route path="/chat" element={<Message2 />} />
