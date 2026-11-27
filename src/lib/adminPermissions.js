@@ -2,7 +2,7 @@
 // permission unlocks. Used by the sidebar, the private route guard, login
 // redirects and the Sub-Admin form.
 
-import { getStoredAdmin, parsePermittedPages } from "./adminSession";
+import { getStoredAdmin, parseAdminPages } from "./adminSession";
 
 /** Pages a FareVet Care Navigator gets by default (Sub-Admin form preset). */
 export const CARE_NAVIGATOR_PAGES = [
@@ -85,7 +85,7 @@ export function getAdminRole(admin = getStoredAdmin(), userType = readUserType()
   if (userType === ROLE_VET) return ROLE_VET;
   const type = String(admin?.admin_type || "").trim().toLowerCase();
   if (!type || type === ROLE_MAIN) return ROLE_MAIN;
-  const pages = parsePermittedPages(admin?.pages);
+  const pages = parseAdminPages(admin?.pages);
   if (type === "care_navigator" || pages.includes("My Work")) return "care_navigator";
   return ROLE_SUB_ADMIN;
 }
@@ -95,7 +95,7 @@ export function isRestrictedRole(role) {
 }
 
 export function getRoleLabel(role) {
-  if (role === ROLE_MAIN) return "CEO · FareVet";
+  if (role === ROLE_MAIN) return "Admin";
   if (role === "care_navigator") return "FareVet Care Navigator";
   if (role === ROLE_SUB_ADMIN) return "Sub Admin · FareVet";
   if (role === ROLE_VET) return "Vet";
@@ -114,7 +114,7 @@ function readUserType() {
 export function getAllowedPages(admin = getStoredAdmin(), role = getAdminRole(admin)) {
   if (role === ROLE_MAIN) return null;
   if (role === ROLE_VET) return ["Profile", "Chat"];
-  const pages = parsePermittedPages(admin?.pages);
+  const pages = parseAdminPages(admin?.pages);
   return Array.from(new Set([...pages, ...ALWAYS_ALLOWED_PAGES]));
 }
 
@@ -140,12 +140,18 @@ export function getDefaultAdminPath(admin = getStoredAdmin(), role = getAdminRol
   return "/dashboard";
 }
 
-/** The staff identity used for "Assigned to me" and notifications. */
+/**
+ * The logged-in staff identity used for "Assigned to me", notifications,
+ * "Viewing as …" and the sidebar footer. The name falls back to the email
+ * prefix, then to the role ("Admin" / "Care Navigator").
+ */
 export function getCurrentStaff(admin = getStoredAdmin()) {
+  const role = getAdminRole(admin);
   const id = String(admin?.user_id ?? admin?.id ?? "").trim();
+  const fullName = [admin?.first_name, admin?.last_name].filter(Boolean).join(" ");
   const name =
-    String(admin?.name || admin?.first_name || "").trim() ||
+    String(admin?.name || fullName || "").trim() ||
     String(admin?.email || "").split("@")[0] ||
-    "FareVet Navigator";
-  return { id: id || "me", name, email: String(admin?.email || "") };
+    (role === ROLE_MAIN ? "Admin" : role === "care_navigator" ? "Care Navigator" : "Sub Admin");
+  return { id: id || "me", name, email: String(admin?.email || ""), role, roleLabel: getRoleLabel(role) };
 }

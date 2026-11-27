@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { CircleDot, Info, User } from "lucide-react";
 import useWorkItems from "../careNavigator/useWorkItems";
 import useStaffDirectory from "../careNavigator/useStaffDirectory";
-import { getCurrentStaff } from "../../lib/adminPermissions";
+import useCurrentStaff from "../careNavigator/useCurrentStaff";
 import "../careNavigator/careNavigator.scss";
 
 const FILTERS = [
@@ -20,14 +20,17 @@ export default function MyWork() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const staff = useStaffDirectory();
-  const me = getCurrentStaff();
+  const me = useCurrentStaff();
   const { items, quotesLoading } = useWorkItems({ staff });
   const [query, setQuery] = useState("");
 
-  const filter = FILTERS.some((f) => f.value === params.get("filter")) ? params.get("filter") : "Mine";
+  // The main admin row has id 0, which the case tables use for "unassigned", so
+  // nothing can be assigned to it — default that account to All Cases.
+  const defaultFilter = String(me.id) === "0" ? "All" : "Mine";
+  const filter = FILTERS.some((f) => f.value === params.get("filter")) ? params.get("filter") : defaultFilter;
   const setFilter = (value) => {
     const next = new URLSearchParams(params);
-    if (value === "Mine") next.delete("filter");
+    if (value === defaultFilter) next.delete("filter");
     else next.set("filter", value);
     setParams(next, { replace: true });
   };
@@ -65,8 +68,8 @@ export default function MyWork() {
       <div className="cn-banner">
         <Info aria-hidden />
         <span>
-          <strong>Unified queue:</strong> Ask FareVet chats, Concierge quotes and callbacks. Concierge quotes are
-          live; chats, callbacks and notes use local preview data until the new api.php tables are connected.
+          <strong>Unified queue:</strong> Ask FareVet chats, Concierge quotes and callbacks, loaded live from api.php
+          and refreshed automatically.
         </span>
       </div>
 
@@ -79,6 +82,7 @@ export default function MyWork() {
           </div>
           <span className="cn-owner-pill">
             Viewing as <strong>{me.name}</strong>
+            {me.roleLabel && me.roleLabel !== me.name ? ` · ${me.roleLabel}` : ""}
           </span>
         </div>
 
@@ -154,8 +158,8 @@ export default function MyWork() {
           )}
         </div>
         <p className="cn-work-note">
-          A case stays searchable after it is completed or closed. Concierge assignments use the live quotes
-          table; chat and callback assignments and notifications are local until the backend is connected.
+          A case stays searchable after it is completed or closed. Assigning a case to someone sends them a
+          notification in the top-right bell.
         </p>
       </section>
     </main>

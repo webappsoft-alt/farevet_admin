@@ -235,8 +235,8 @@ export default function ReportsSavings() {
 
       <div className="cn-smallnote">
         Only count confirmed savings when the original and final comparable costs, and supporting evidence, have been
-        recorded. A lower quote alone is a potential saving, not money already saved. Concierge submissions are live;
-        report amounts use local preview data until the navigator_reports table is connected.
+        recorded. A lower quote alone is a potential saving, not money already saved. All figures come from the
+        navigator_reports table.
       </div>
     </main>
   );

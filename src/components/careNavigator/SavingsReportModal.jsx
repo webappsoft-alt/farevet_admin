@@ -56,7 +56,8 @@ export default function SavingsReportModal({
     }
     setSaving(true);
     try {
-      await onSave?.(report);
+      const res = await onSave?.(report);
+      if (res && res.result === false) throw new Error("not saved");
       onClose?.();
     } catch {
       setError("The report could not be saved. Please try again.");

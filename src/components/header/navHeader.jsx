@@ -7,6 +7,7 @@ import { MdMenu } from 'react-icons/md';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { arrowdown, logofarevet } from '../icons/icon';
 import AssignmentBell from '../careNavigator/AssignmentBell';
+import CareNavigatorLiveAlerts from '../careNavigator/CareNavigatorLiveAlerts';
 import { getAdminRole, ROLE_VET } from '../../lib/adminPermissions';
 
 const NavHeader = ({ broken, setToggled, toggled }) => {
@@ -55,7 +56,12 @@ const NavHeader = ({ broken, setToggled, toggled }) => {
                     </div>
                     <Nav className="ms-auto flex">
                         <div className='flex justify-center w-full items-center gap-3'>
-                            {getAdminRole() !== ROLE_VET ? <AssignmentBell /> : null}
+                            {getAdminRole() !== ROLE_VET ? (
+                                <>
+                                    <AssignmentBell />
+                                    <CareNavigatorLiveAlerts />
+                                </>
+                            ) : null}
                             <Menu as="div" className="relative">
                                 <Menu.Button className="relative flex items-center no-underline gap-2">
                                     <img src={logofarevet} style={{ height: "30px", width: '30px', borderRadius: '50%' }} alt="" />

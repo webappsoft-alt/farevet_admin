@@ -21,26 +21,42 @@ export function getStoredAdmin() {
   }
 }
 
-/**
- * Normalizes a sub-admin's `pages` permission value into an array of labels.
- * Accepts: an array, a JSON string ('["Dashboard"]'), a double-encoded JSON
- * string, a comma-separated string, or null/""/"undefined"/"null".
- */
-export function parsePermittedPages(pages) {
-  if (Array.isArray(pages)) return pages.map((p) => String(p).trim()).filter(Boolean);
-  if (pages == null) return [];
-
-  const str = String(pages).trim();
-  if (!str || str === "undefined" || str === "null") return [];
-
-  try {
-    const parsed = JSON.parse(str);
-    if (Array.isArray(parsed) || typeof parsed === "string") {
-      return parsePermittedPages(parsed);
-    }
-    return [];
-  } catch {
-    // Not JSON: treat as comma-separated list
-    return str.split(",").map((p) => p.replace(/[[\]"']/g, "").trim()).filter(Boolean);
-  }
+/** Strips every backslash plus surrounding quotes / brackets / slashes / spaces. */
+function cleanPageLabel(value) {
+  return String(value ?? "")
+    .replace(/\\/g, "")
+    .replace(/^[\\/"'\s[\]]+|[\\/"'\s[\]]+$/g, "")
+    .trim();
 }
+
+/**
+ * Normalizes a sub-admin's `pages` value into a clean, de-duplicated list of labels.
+ *
+ * api.php escapes quotes when it saves `pages`, so it comes back as
+ * `[\"My Work\",\"Quotes\"]` (not valid JSON), and older rows that were
+ * re-saved have piled up extra backslashes (`\\\\My Work\\\\`). Page labels
+ * never contain backslashes or commas, so: drop all backslashes, split on
+ * commas, trim quotes/brackets, remove empties and duplicates.
+ *
+ * Accepts arrays, JSON strings, escaped / double-encoded JSON, comma-separated
+ * strings, and null / "" / "undefined" / "null".
+ */
+export function parseAdminPages(rawPages) {
+  if (rawPages == null) return [];
+  const items = Array.isArray(rawPages)
+    ? rawPages.flatMap((p) => String(p ?? "").split(","))
+    : String(rawPages).replace(/\\/g, "").split(",");
+
+  const seen = new Set();
+  const out = [];
+  items.forEach((item) => {
+    const label = cleanPageLabel(item);
+    if (!label || label === "undefined" || label === "null" || seen.has(label)) return;
+    seen.add(label);
+    out.push(label);
+  });
+  return out;
+}
+
+/** Back-compat name; every caller now gets the normalized list. */
+export const parsePermittedPages = parseAdminPages;

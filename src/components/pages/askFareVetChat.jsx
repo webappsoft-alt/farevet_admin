@@ -9,6 +9,7 @@ import {
   sendNavigatorMessage,
   updateChatCase,
   useCareNavigatorStore,
+  useChatThreadPolling,
 } from "../../api/careNavigatorApi";
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
@@ -33,8 +34,6 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_FILE = /\.(pdf|png|jpe?g|webp|txt|docx?|xlsx?|csv)$/i;
 const FILE_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx,.xls,.xlsx,.csv";
 
-/** Session-only blob URLs so navigators can download files they just attached. */
-const fileBlobs = new Map();
 
 function messageTime(at) {
   const d = new Date(at);
@@ -397,7 +396,7 @@ function QuickCallback({ chat, me, onDone, onCancel }) {
 export default function AskFareVetChat() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { chats } = useCareNavigatorStore();
+  const { chats, loaded } = useCareNavigatorStore();
   const staff = useStaffDirectory();
   const me = getCurrentStaff();
 
@@ -415,6 +414,8 @@ export default function AskFareVetChat() {
 
   const activeId = params.get("id") || chats[0]?.id || "";
   const chat = chats.find((c) => c.id === activeId) || chats[0] || null;
+  const [sending, setSending] = useState(false);
+  useChatThreadPolling(chat?.id);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -482,21 +483,31 @@ export default function AskFareVetChat() {
       setAttachAlert("Write a message or attach a file.");
       return;
     }
-    const attachments = pending.map(({ id, file }) => {
-      fileBlobs.set(id, URL.createObjectURL(file));
-      return { id, name: file.name, size: file.size, type: file.type || "application/octet-stream" };
-    });
-    await sendNavigatorMessage(chat.id, { text, attachments });
-    setDraft("");
-    setPending([]);
-    setAttachAlert(
-      attachments.length
-        ? "Files added to the conversation. They are not delivered to the member until backend file delivery is connected."
-        : "",
-    );
+    if (sending) return;
+    setSending(true);
+    try {
+      const res = await sendNavigatorMessage(chat.id, { text, files: pending.map((p) => p.file) });
+      if (!res?.result) throw new Error("not sent");
+      setDraft("");
+      setPending([]);
+      setAttachAlert("");
+    } catch {
+      setAttachAlert("The message could not be sent. Please try again.");
+    } finally {
+      setSending(false);
+    }
   };
 
   if (!chat) {
+    if (!loaded) {
+      return (
+        <main className="cn">
+          <div className="cn-empty">
+            <h3>Loading conversations…</h3>
+          </div>
+        </main>
+      );
+    }
     return (
       <main className="cn">
         <div className="cn-empty">
@@ -521,8 +532,7 @@ export default function AskFareVetChat() {
         <Info aria-hidden />
         <span>
           <strong>Ask FareVet member inbox.</strong> Separate from clinic/vet chat in{" "}
-          <a href="#/chat">Chat</a>. Conversations here use local preview data until the Ask FareVet api.php
-          endpoints are connected.
+          <a href="#/chat">Chat</a>. Messages, files and case updates are saved to api.php.
         </span>
       </div>
 
@@ -551,7 +561,7 @@ export default function AskFareVetChat() {
           <div className="cn-thread-list">
             {visible.length ? (
               visible.map((t) => {
-                const last = t.messages[t.messages.length - 1] || {};
+                const last = t.messages[t.messages.length - 1] || { text: t.lastMessage, at: t.lastMessageAt };
                 return (
                   <button
                     key={t.id}
@@ -575,7 +585,7 @@ export default function AskFareVetChat() {
                         {t.flagged ? " · ⚑ Escalated" : ""}
                       </span>
                     </span>
-                    {t.unread ? <span className="cn-thread-unread">{t.unread}</span> : null}
+                    {t.unread ? <span className="cn-thread-unread">{t.unreadCount || 1}</span> : null}
                   </button>
                 );
               })
@@ -607,11 +617,11 @@ export default function AskFareVetChat() {
           <div className="cn-messages" ref={messagesRef} role="log" aria-live="polite">
             <div className="cn-chat-date">MEMBER CONVERSATION</div>
             {chat.messages.map((m) => (
-              <div key={m.id} className={`cn-bubble-wrap ${m.role === "navigator" ? "navigator" : "member"}`}>
+              <div key={m.id} className={`cn-bubble-wrap ${m.role === "member" ? "member" : "navigator"}`}>
                 <div>
                   {m.text ? <div className="cn-bubble">{m.text}</div> : null}
                   {(m.attachments || []).map((a) => {
-                    const url = fileBlobs.get(a.id);
+                    const url = a.url;
                     return (
                       <div className="cn-attachment" key={a.id}>
                         <span className="cn-attachment-icon">
@@ -626,7 +636,7 @@ export default function AskFareVetChat() {
                                 Download file
                               </a>
                             ) : (
-                              <span className="cn-expired">Preview expired after page refresh</span>
+                              <span className="cn-expired">File unavailable</span>
                             )}
                           </div>
                         </div>
@@ -634,7 +644,12 @@ export default function AskFareVetChat() {
                     );
                   })}
                   <div className="cn-bubble-meta">
-                    {m.role === "navigator" ? "Care Navigator" : chat.name} · {messageTime(m.at)}
+                    {m.role === "navigator"
+                      ? m.senderName || "Care Navigator"
+                      : m.role === "guide"
+                        ? "FareVet Guide · automated"
+                        : chat.name}{" "}
+                    · {messageTime(m.at)}
                   </div>
                 </div>
               </div>
@@ -693,8 +708,8 @@ export default function AskFareVetChat() {
                 }}
                 placeholder={closed ? "Chat closed. Reopen to send a reply." : "Write a reply as FareVet Care Navigator..."}
               />
-              <button className="cn-btn primary" type="submit" disabled={closed}>
-                <Send /> Send
+              <button className="cn-btn primary" type="submit" disabled={closed || sending}>
+                <Send /> {sending ? "Sending…" : "Send"}
               </button>
             </div>
             <div className="cn-pending-files" aria-live="polite">

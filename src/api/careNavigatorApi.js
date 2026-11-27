@@ -1,311 +1,648 @@
 /**
- * FareVet Care Navigator service layer.
+ * FareVet Care Navigator service layer — LIVE api.php.
  *
- * LIVE (existing PHP api.php):
- *   - quotes      → get_list / update_data on table "quotes"
- *   - staff list  → get_list on table "admin"
+ * Generic api.php actions only (same as the rest of the admin panel):
+ *   get_list    { table_name, page, limit, ...filters } -> { data: [], count }
+ *   get_data    { table_name, id }                      -> { data: [row] }
+ *   add_data    { table_name, ...columns }              -> { result, message }   (no id returned)
+ *   update_data { table_name, id, ...columns }          -> { result }
+ *   upload_data { file }                                -> { file_name }
  *
- * MOCK (new MySQL tables not built yet): Ask FareVet chats, callbacks, internal
- * notes / audit history, savings reports and assignment notifications. These
- * live in an in-memory store persisted to localStorage so the UI can be
- * verified end-to-end. Every function that will hit a new table is marked
- * `// TODO: Connect api.php` with the suggested request type and payload.
+ * Live schema (verified against api.php):
+ *   ask_farevet_sessions    id, user_id, pet_id, zip_code, budget, status, priority, flagged,
+ *                           assigned_to, unread_admin, created_at, updated_at
+ *   ask_farevet_messages    id, session_id, sender_role, sender_id, message, attachments, created_at
+ *   ask_farevet_callbacks   id, session_id, user_id, pet_id, request_type, name, email, phone,
+ *                           zip_code, budget, preferred_date, preferred_time, timezone, reason,
+ *                           service, clinic, quoted_amount, attachments, status, assigned_to,
+ *                           created_at, updated_at
+ *   navigator_reports       id, case_type, case_id, navigator_id, service, original_cost,
+ *                           alternative_cost, savings_amount, outcome, clinic_source, problem,
+ *                           research, findings, evidence, created_at
+ *   navigator_case_history  id, case_type, case_id, action, note, actor_name, created_at
+ *   navigator_notifications id, recipient_admin_id, case_type, case_id, member_name, is_read, created_at
  *
- * Components read the store through `useCareNavigatorStore()` so the sidebar
- * counter, the notification bell and every page stay in sync.
+ * Not stored server-side, derived here: member name/email/phone (users), pet details (pets),
+ * owner / author names (admin list), inbox preview + last activity (messages), notification links.
+ * Filters are re-applied on the client because api.php ignores some of them.
+ * `assigned_to = 0` means unassigned (so the main admin, whose admin.id is 0, cannot own cases).
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { apiRequest } from "./auth_api";
 import { getCurrentStaff } from "../lib/adminPermissions";
-import { futureDate } from "../lib/careNavigator";
 
-const STORE_KEY = "farevet_care_navigator_store_v1";
-const MAX_NOTIFICATIONS = 40;
+export const UPLOAD_BASE_URL = "https://danishgoheer.com/farevet_app/upload";
+
+export const TABLES = {
+  sessions: "ask_farevet_sessions",
+  messages: "ask_farevet_messages",
+  callbacks: "ask_farevet_callbacks",
+  reports: "navigator_reports",
+  history: "navigator_case_history",
+  notifications: "navigator_notifications",
+};
+
+/** Global background poll (bell, sidebar counters, My Work, inboxes). */
+const LIST_POLL_MS = 4000;
+/** Every Nth poll also reloads reports, history and messages (~20 s). */
+const FULL_EVERY = 5;
+const PAGE_LIMIT = 200;
 
 /* ---------------------------------------------------------------- */
-/* Seed data (fictional members)                                     */
+/* Transport helpers                                                 */
 /* ---------------------------------------------------------------- */
 
-function seedState() {
-  const me = getCurrentStaff();
-  const now = Date.now();
-  const chats = [
-    {
-      id: "CH-101",
-      name: "Alex Morgan",
-      email: "alex@example.com",
-      phone: "+1 202 555 0144",
-      zip: "10001",
-      budget: "850",
-      pet: { name: "Milo", species: "Dog", breed: "Mixed Breed", sex: "Male", size: "Medium (21–40 lbs)", neutered: "Yes", dob: "Jun 14, 2021" },
-      status: "Researching",
-      assignedTo: me.id,
-      assignedName: me.name,
-      priority: "Normal",
-      flagged: false,
-      unread: 1,
-      internalHistory: [],
-      guidanceReports: [],
-      messages: [
-        { id: "m1", role: "member", text: "Hi, I received a $1,700 dental estimate for Milo. Can someone help me understand the charges and see what options are nearby?", at: new Date(now - 5400000).toISOString() },
-        { id: "m2", role: "navigator", text: "Absolutely. We can review the estimate using FareVet pricing data, check what is included and research any relevant local options. Can you share which items are on your estimate?", at: new Date(now - 5100000).toISOString() },
-        { id: "m3", role: "member", text: "It includes anesthesia, X-rays and possible extractions. My budget is around $850.", at: new Date(now - 4980000).toISOString() },
-      ],
-    },
-    {
-      id: "CH-102",
-      name: "Jordan Lee",
-      email: "jordan@example.com",
-      phone: "+1 202 555 0182",
-      zip: "60625",
-      budget: "150",
-      pet: { name: "Luna", species: "Cat", breed: "Domestic Shorthair", sex: "Female", size: "Small (0–20 lbs)", neutered: "Yes", dob: "Sep 2, 2020" },
-      status: "New",
-      assignedTo: "",
-      assignedName: "Unassigned",
-      priority: "Normal",
-      flagged: false,
-      unread: 1,
-      internalHistory: [],
-      guidanceReports: [],
-      messages: [
-        { id: "m1", role: "member", text: "Can someone find out what a wellness exam costs around me? I would prefer to stay under $150.", at: new Date(now - 3600000).toISOString() },
-      ],
-    },
-    {
-      id: "CH-103",
-      name: "Taylor Rivera",
-      email: "taylor@example.com",
-      phone: "+1 202 555 0137",
-      zip: "90012",
-      budget: "",
-      pet: { name: "Bailey", species: "Dog", breed: "Golden Retriever", sex: "Female", size: "Large (41–90 lbs)", neutered: "Yes", dob: "Jan 9, 2019" },
-      status: "Waiting on Clinic",
-      assignedTo: me.id,
-      assignedName: me.name,
-      priority: "High",
-      flagged: false,
-      unread: 0,
-      internalHistory: [],
-      guidanceReports: [],
-      messages: [
-        { id: "m1", role: "member", text: "I want help checking whether any clinics have a medication price lower than the one I was quoted.", at: new Date(now - 90000000).toISOString() },
-        { id: "m2", role: "navigator", text: "We are checking available FareVet medication and local cost information. We will share the options we can verify and questions to discuss with your veterinarian.", at: new Date(now - 89000000).toISOString() },
-      ],
-    },
-    {
-      id: "CH-104",
-      name: "Sam Parker",
-      email: "sam@example.com",
-      phone: "+1 202 555 0160",
-      zip: "02108",
-      budget: "",
-      pet: { name: "Coco", species: "Dog", breed: "Poodle Mix", sex: "Female", size: "Small (0–20 lbs)", neutered: "No", dob: "Mar 30, 2022" },
-      status: "Closed",
-      assignedTo: me.id,
-      assignedName: me.name,
-      priority: "Normal",
-      flagged: false,
-      unread: 0,
-      internalHistory: [{ action: "Chat closed", note: "Guidance sent, member confirmed.", at: new Date(now - 172800000).toISOString() }],
-      guidanceReports: [],
-      messages: [
-        { id: "m1", role: "member", text: "Could you help me understand a recent exam invoice?", at: new Date(now - 259200000).toISOString() },
-        { id: "m2", role: "navigator", text: "We reviewed the charge categories and sent you a breakdown with questions to ask your clinic about the examination fees.", at: new Date(now - 255600000).toISOString() },
-      ],
-    },
-  ];
+async function post(fields) {
+  const body = new FormData();
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value === undefined || value === null) return;
+    if (value instanceof Blob) body.append(key, value);
+    else if (typeof value === "object") body.append(key, JSON.stringify(value));
+    else body.append(key, value);
+  });
+  return apiRequest({ body });
+}
 
-  const callbacks = [
-    { id: "AF-104", chatId: "CH-101", name: "Alex Morgan", email: "alex@example.com", pet: "Milo · Dog", location: "10001", phone: "+1 202 555 0144", date: futureDate(1), time: "10:00", tz: "America/New_York", reason: "I received a dental estimate and want to understand what is included and whether there are savings nearby.", budget: "850", status: "Scheduled", assignedTo: me.id, assignedName: me.name, notes: [], created: now - 3000000 },
-    { id: "AF-103", chatId: "CH-102", name: "Jordan Lee", email: "jordan@example.com", pet: "Luna · Cat", location: "60625", phone: "+1 202 555 0182", date: futureDate(2), time: "13:00", tz: "America/Chicago", reason: "Help checking local consultation fees and available exam promotions.", budget: "150", status: "Requested", assignedTo: "", assignedName: "Unassigned", notes: [], created: now - 2400000 },
-    { id: "AF-102", chatId: "CH-103", name: "Taylor Rivera", email: "taylor@example.com", pet: "Bailey · Dog", location: "90012", phone: "+1 202 555 0137", date: futureDate(3), time: "11:00", tz: "America/Los_Angeles", reason: "Compare available medication prices and understand the options.", budget: "", status: "In progress", assignedTo: me.id, assignedName: me.name, notes: [], created: now - 1200000 },
-    {
-      id: "AF-101", chatId: "CH-104", name: "Sam Parker", email: "sam@example.com", pet: "Coco · Dog", location: "02108", phone: "+1 202 555 0160", date: futureDate(-1), time: "14:00", tz: "America/New_York", reason: "Asked for help explaining an examination invoice.", budget: "", status: "Completed", assignedTo: me.id, assignedName: me.name, created: now - 9000000,
-      notes: [{ id: "R-seed-1", at: new Date(now - 86400000).toISOString(), service: "Estimate or bill explanation", problem: "Asked for help explaining an examination invoice.", research: "Reviewed sample charge categories and available local benchmarks.", findings: "Member received a cost breakdown and a list of follow-up questions.", outcome: "guidance", original: null, alternative: null, savings: 0, evidence: "", clinic: "" }],
-    },
-  ];
+const rowsOf = (res) => {
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.data?.data)) return res.data.data;
+  if (Array.isArray(res)) return res;
+  return [];
+};
 
-  return { version: 1, chats, callbacks, quoteReports: {}, notifications: [] };
+const isOk = (res) => Boolean(res) && typeof res === "object" && res.result !== false;
+
+async function fetchAll(tableName, filters = {}, maxPages = 10) {
+  const rows = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await post({ type: "get_list", table_name: tableName, page, limit: PAGE_LIMIT, ...filters });
+    const data = rowsOf(res);
+    rows.push(...data);
+    const total = Number(res?.count) || 0;
+    if (!data.length || !total || rows.length >= total) break;
+  }
+  return rows;
+}
+
+/**
+ * add_data does not return the new id, so re-read and take the newest row that
+ * matches `match` (a few key columns of what was just inserted).
+ */
+async function addRow(tableName, columns, match) {
+  const res = await post({ type: "add_data", table_name: tableName, ...columns });
+  if (!isOk(res)) return { ok: false, id: null };
+  let id = res?.id ?? res?.data?.id ?? null;
+  if (!id && match) {
+    const rows = await fetchAll(tableName, match).catch(() => []);
+    const hit = rows
+      .filter((r) => Object.entries(match).every(([k, v]) => String(r[k] ?? "") === String(v ?? "")))
+      .sort((a, b) => Number(b.id) - Number(a.id))[0];
+    id = hit?.id ?? null;
+  }
+  return { ok: true, id: id != null ? String(id) : null };
+}
+
+async function updateRow(tableName, id, columns) {
+  return isOk(await post({ type: "update_data", table_name: tableName, id, ...columns }));
+}
+
+export async function uploadFile(file) {
+  const body = new FormData();
+  body.append("type", "upload_data");
+  body.append("file", new Blob([file], { type: file.type }), file.name);
+  const res = await apiRequest({ body });
+  const fileName = res?.file_name || res?.data?.file_name || "";
+  if (!fileName) throw new Error("upload_data did not return file_name");
+  return fileName;
+}
+
+export const fileUrl = (fileName) => (fileName ? `${UPLOAD_BASE_URL}/${fileName}` : "");
+
+/** MySQL DATETIME ("YYYY-MM-DD HH:MM:SS") / unix seconds → ISO string. */
+function toIso(value) {
+  if (!value) return new Date().toISOString();
+  if (/^\d{9,10}$/.test(String(value))) return new Date(Number(value) * 1000).toISOString();
+  const d = new Date(String(value).replace(" ", "T"));
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function parseJson(value, fallback) {
+  if (value == null || value === "") return fallback;
+  if (typeof value === "object") return value;
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed === "string" ? parseJson(parsed, fallback) : parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const truthy = (v) => v === true || v === 1 || v === "1" || v === "true";
+const idOf = (displayId) => String(displayId || "").replace(/^[A-Z]+-/, "").replace(/^#/, "");
+const sameId = (a, b) => String(a ?? "") === String(b ?? "");
+const ownerId = (v) => (v != null && v !== "" && String(v) !== "0" ? String(v) : "");
+
+/* ---------------------------------------------------------------- */
+/* Lookups (users, pets, staff) — cached                             */
+/* ---------------------------------------------------------------- */
+
+const userCache = new Map();
+const petCache = new Map();
+let staffCache = null;
+
+async function lookup(cache, table, id) {
+  const key = String(id || "");
+  if (!key || key === "0") return null;
+  if (cache.has(key)) return cache.get(key);
+  const promise = post({ type: "get_data", table_name: table, id: key })
+    .then((res) => rowsOf(res).find((r) => sameId(r.id, key)) || null)
+    .catch(() => null);
+  cache.set(key, promise);
+  return promise;
+}
+
+const staffName = (id) => {
+  const key = String(id ?? "");
+  if (key === "0") return "Admin";
+  return (staffCache || []).find((s) => sameId(s.id, key))?.name || (key ? `Staff #${key}` : "");
+};
+
+/* ---------------------------------------------------------------- */
+/* Row mapping                                                       */
+/* ---------------------------------------------------------------- */
+
+function mapAttachments(value) {
+  return parseJson(value, [])
+    .filter(Boolean)
+    .map((a, i) => {
+      const fileName = typeof a === "string" ? a : a.file_name || "";
+      return {
+        id: `${fileName || "file"}-${i}`,
+        name: (typeof a === "object" && a.name) || fileName,
+        size: Number(a?.size) || 0,
+        type: a?.type || "",
+        fileName,
+        url: fileUrl(fileName),
+      };
+    });
+}
+
+const numOrNull = (v) => (v === "" || v == null || Number(v) === 0 ? null : Number(v));
+
+function mapReport(row) {
+  const outcome = row.outcome || "guidance";
+  const hasSavings = outcome === "potential" || outcome === "confirmed";
+  return {
+    id: String(row.id),
+    at: toIso(row.created_at),
+    caseType: row.case_type,
+    caseId: String(row.case_id ?? ""),
+    service: row.service || "",
+    // Empty costs are stored as 0.00, so 0 reads back as "not provided".
+    original: hasSavings ? Number(row.original_cost) || 0 : numOrNull(row.original_cost),
+    alternative: hasSavings ? Number(row.alternative_cost) || 0 : numOrNull(row.alternative_cost),
+    savings: Number(row.savings_amount) || 0,
+    outcome,
+    clinic: row.clinic_source || "",
+    problem: row.problem || "",
+    research: row.research || "",
+    findings: row.findings || "",
+    evidence: row.evidence || "",
+    author: row.navigator_id != null ? staffName(row.navigator_id) : "",
+  };
+}
+
+function mapHistory(row) {
+  return {
+    action: row.action || "",
+    note: row.note || "",
+    at: toIso(row.created_at),
+    by: row.actor_name || "",
+    caseType: row.case_type,
+    caseId: String(row.case_id ?? ""),
+  };
+}
+
+function mapMessage(row) {
+  const role = row.sender_role === "navigator" ? "navigator" : row.sender_role === "guide" ? "guide" : "member";
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id ?? ""),
+    role,
+    senderName: role === "navigator" ? staffName(row.sender_id) : "",
+    text: row.message || "",
+    attachments: mapAttachments(row.attachments),
+    at: toIso(row.created_at),
+  };
+}
+
+function petInfo(pet) {
+  return {
+    id: pet?.id || "",
+    name: pet?.name || "",
+    species: pet?.species || "",
+    breed: pet?.breed || "",
+    sex: pet?.gender || "",
+    size: pet?.weight || "",
+    neutered: pet?.spayed || "",
+    dob: pet?.dob || "",
+  };
+}
+
+/** Member messages after the last Care Navigator reply (min 1 for an unread session). */
+function countSinceLastReply(messages) {
+  const lastReply = messages.map((m) => m.role).lastIndexOf("navigator");
+  const count = messages.slice(lastReply + 1).filter((m) => m.role === "member").length;
+  return Math.max(1, count);
+}
+
+const petLabel = (pet) => [pet?.name, pet?.species].filter(Boolean).join(" · ");
+
+function mapSession(row, { user, pet, messages, history, reports }) {
+  const dbId = String(row.id);
+  const last = messages[messages.length - 1];
+  return {
+    id: `CH-${dbId}`,
+    dbId,
+    userId: String(row.user_id || ""),
+    name: user?.name || user?.email || `Member #${row.user_id || dbId}`,
+    email: user?.email || "",
+    phone: user?.phone || "",
+    zip: row.zip_code || "",
+    budget: row.budget || "",
+    pet: { ...petInfo(pet), id: row.pet_id || pet?.id || "" },
+    status: row.status || "New",
+    assignedTo: ownerId(row.assigned_to),
+    assignedName: ownerId(row.assigned_to) ? staffName(row.assigned_to) : "Unassigned",
+    priority: row.priority || "Normal",
+    flagged: truthy(row.flagged),
+    unread: truthy(row.unread_admin) ? 1 : 0,
+    // Unread member messages = member messages since the last Care Navigator reply
+    // (at least 1 while the session is flagged unread).
+    unreadCount: truthy(row.unread_admin) ? countSinceLastReply(messages) : 0,
+    lastMessage: last ? last.text || (last.attachments[0] ? `📎 ${last.attachments[0].name}` : "") : "",
+    lastMessageAt: last ? last.at : toIso(row.updated_at || row.created_at),
+    // Id of the newest member message — the alert key, so every new member message
+    // produces a new alert (updated_at does not change when unread_admin is already 1).
+    lastMemberMessageId: [...messages].reverse().find((m) => m.role === "member")?.id || "",
+    activityAt: String(row.updated_at || row.created_at || ""),
+    messages,
+    internalHistory: history,
+    guidanceReports: reports,
+  };
+}
+
+const formatAmount = (v) => {
+  const n = Number(v);
+  return v === "" || v == null || !Number.isFinite(n) || n === 0
+    ? ""
+    : `$${n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+};
+
+function mapCallback(row, { pet, notes }) {
+  const dbId = String(row.id);
+  const quoted = formatAmount(row.quoted_amount); // DECIMAL: 0.00 means not provided
+  const hasDetails = row.service || row.clinic || quoted;
+  return {
+    id: `AF-${dbId}`,
+    dbId,
+    requestType: row.request_type || "callback",
+    chatId: ownerId(row.session_id) ? `CH-${row.session_id}` : "",
+    sessionId: ownerId(row.session_id),
+    userId: ownerId(row.user_id),
+    name: row.name || "Member",
+    email: row.email || "",
+    phone: row.phone || "",
+    pet: petLabel(pet),
+    location: row.zip_code || "",
+    date: row.preferred_date && !String(row.preferred_date).startsWith("0000") ? row.preferred_date : "",
+    time: String(row.preferred_time || "").slice(0, 5),
+    tz: row.timezone || "",
+    reason: row.reason || "",
+    budget: row.budget || "",
+    details: hasDetails ? { service: row.service || "", clinic_name: row.clinic || "", quoted_amount: quoted } : null,
+    attachments: mapAttachments(row.attachments),
+    status: row.status || "Requested",
+    assignedTo: ownerId(row.assigned_to),
+    assignedName: ownerId(row.assigned_to) ? staffName(row.assigned_to) : "Unassigned",
+    notes,
+    created: new Date(toIso(row.created_at)).getTime(),
+  };
+}
+
+const KIND = { chat: "Chat", quote: "Concierge", callback: "Callback" };
+const caseDisplayId = (type, id) => (type === "chat" ? `CH-${id}` : type === "callback" ? `AF-${id}` : `#${id}`);
+const caseLink = (type, id) =>
+  type === "chat" ? `/ask-farevet-chat?id=CH-${id}` : type === "callback" ? `/callbacks?id=AF-${id}` : `/quotes?quote=${id}`;
+
+function mapNotification(row) {
+  return {
+    id: String(row.id),
+    kind: KIND[row.case_type] || "Case",
+    caseId: caseDisplayId(row.case_type, row.case_id),
+    name: row.member_name || "",
+    fromName: "",
+    toId: String(row.recipient_admin_id ?? ""),
+    link: caseLink(row.case_type, row.case_id),
+    at: toIso(row.created_at),
+    read: truthy(row.is_read),
+  };
 }
 
 /* ---------------------------------------------------------------- */
 /* Store                                                             */
 /* ---------------------------------------------------------------- */
 
-function loadState() {
-  try {
-    const raw = window.localStorage.getItem(STORE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (parsed && Array.isArray(parsed.chats) && Array.isArray(parsed.callbacks)) {
-      return { quoteReports: {}, notifications: [], ...parsed };
-    }
-  } catch {
-    // corrupt or unavailable storage → reseed
-  }
-  return seedState();
-}
-
-let state = null;
+let state = {
+  loaded: false,
+  loading: false,
+  error: "",
+  chats: [],
+  callbacks: [],
+  quoteReports: {},
+  notifications: [],
+};
+let raw = { sessions: [], callbacks: [], reports: [], history: [], messages: [] };
+let lookups = { users: new Map(), pets: new Map() };
 const listeners = new Set();
+let pollTimer = null;
+let inflight = null;
 
-function getState() {
-  if (!state) state = loadState();
-  return state;
+function emit() {
+  listeners.forEach((fn) => fn());
 }
 
-function commit(next) {
-  state = next;
-  try {
-    window.localStorage.setItem(STORE_KEY, JSON.stringify(state));
-  } catch {
-    // storage full / private mode — keep in memory only
-  }
-  listeners.forEach((fn) => fn());
+function rebuild() {
+  const reportsFor = (type, id) =>
+    raw.reports.filter((r) => r.caseType === type && sameId(r.caseId, id)).sort((a, b) => new Date(a.at) - new Date(b.at));
+  const historyFor = (type, id) =>
+    raw.history.filter((h) => h.caseType === type && sameId(h.caseId, id)).sort((a, b) => new Date(b.at) - new Date(a.at));
+  const messagesFor = (id) =>
+    raw.messages.filter((m) => sameId(m.sessionId, id)).sort((a, b) => new Date(a.at) - new Date(b.at) || Number(a.id) - Number(b.id));
+
+  const chats = raw.sessions
+    .map((row) =>
+      mapSession(row, {
+        user: lookups.users.get(String(row.user_id)),
+        pet: lookups.pets.get(String(row.pet_id)),
+        messages: messagesFor(row.id),
+        history: historyFor("chat", row.id),
+        reports: reportsFor("chat", row.id),
+      }),
+    )
+    .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
+
+  const callbacks = raw.callbacks
+    .map((row) => mapCallback(row, { pet: lookups.pets.get(String(row.pet_id)), notes: reportsFor("callback", row.id) }))
+    .sort((a, b) => b.created - a.created);
+
+  const quoteReports = {};
+  raw.reports
+    .filter((r) => r.caseType === "quote")
+    .sort((a, b) => new Date(a.at) - new Date(b.at))
+    .forEach((r) => {
+      (quoteReports[r.caseId] = quoteReports[r.caseId] || []).push(r);
+    });
+
+  state = { ...state, chats, callbacks, quoteReports };
+  emit();
+}
+
+async function resolveLookups(sessions, callbacks) {
+  const userIds = new Set(sessions.map((s) => String(s.user_id || "")).filter((v) => v && v !== "0"));
+  const petIds = new Set([...sessions, ...callbacks].map((s) => String(s.pet_id || "")).filter((v) => v && v !== "0"));
+  const users = new Map();
+  const pets = new Map();
+  await Promise.all([
+    ...[...userIds].map(async (id) => users.set(id, await lookup(userCache, "users", id))),
+    ...[...petIds].map(async (id) => pets.set(id, await lookup(petCache, "pets", id))),
+  ]);
+  lookups = { users, pets };
+}
+
+/**
+ * Reloads the Care Navigator tables.
+ *  - light (every few seconds): sessions, callbacks, notifications — everything the
+ *    bell / sidebar counters / inbox lists need to react to new activity.
+ *  - full: also reports, case history and all messages (previews, audit, savings).
+ * Requests are POSTs, which browsers / axios never cache, so each poll is fresh.
+ */
+export async function refreshCareNavigator({ light = false } = {}) {
+  if (inflight) return inflight;
+  const me = getCurrentStaff();
+  const full = !light || !state.loaded;
+  state = { ...state, loading: true };
+  inflight = Promise.all([
+    fetchAll(TABLES.sessions).catch(() => raw.sessions),
+    fetchAll(TABLES.callbacks).catch(() => raw.callbacks),
+    full ? fetchAll(TABLES.reports).catch(() => null) : Promise.resolve(null),
+    full ? fetchAll(TABLES.history).catch(() => null) : Promise.resolve(null),
+    fetchAll(TABLES.notifications, { recipient_admin_id: me.id }).catch(() => null),
+    full ? fetchAll(TABLES.messages).catch(() => null) : Promise.resolve(null),
+    staffCache ? Promise.resolve(staffCache) : getStaffDirectory({ includeMain: true }),
+  ])
+    .then(async ([sessions, callbacks, reports, history, notifications, messages, staff]) => {
+      staffCache = staff;
+      await resolveLookups(sessions, callbacks);
+      let nextMessages = messages ? messages.map(mapMessage) : raw.messages;
+      if (!messages) {
+        // Light poll: refresh threads with unread member messages so previews and
+        // alert keys (latest member message id) are current without loading everything.
+        const unreadIds = sessions.filter((s) => truthy(s.unread_admin)).map((s) => String(s.id));
+        if (unreadIds.length) {
+          const fresh = await Promise.all(
+            unreadIds.map((id) =>
+              fetchAll(TABLES.messages, { session_id: id })
+                .then((r) => r.filter((m) => sameId(m.session_id, id)).map(mapMessage))
+                .catch(() => null),
+            ),
+          );
+          const refreshed = new Set(unreadIds.filter((_, i) => fresh[i]));
+          nextMessages = [...nextMessages.filter((m) => !refreshed.has(m.sessionId)), ...fresh.filter(Boolean).flat()];
+        }
+      }
+      raw = {
+        sessions,
+        callbacks,
+        reports: reports ? reports.map(mapReport) : raw.reports,
+        history: history ? history.map(mapHistory) : raw.history,
+        messages: nextMessages,
+      };
+      if (!notifications) notifications = [];
+      state = {
+        ...state,
+        loaded: true,
+        loading: false,
+        error: "",
+        notifications: notifications
+          .map(mapNotification)
+          .filter((n) => sameId(n.toId, me.id))
+          .sort((a, b) => new Date(b.at) - new Date(a.at)),
+      };
+      rebuild();
+    })
+    .catch(() => {
+      state = { ...state, loaded: true, loading: false, error: "Could not load Care Navigator data." };
+      emit();
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+}
+
+let pollTick = 0;
+
+function pollOnce() {
+  pollTick += 1;
+  // Light poll every tick; full refresh every FULL_EVERY ticks (~20 s).
+  refreshCareNavigator({ light: pollTick % FULL_EVERY !== 0 });
+}
+
+/** Refresh immediately when the admin comes back to this tab / window. */
+function onWake() {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  refreshCareNavigator({ light: true });
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(pollOnce, LIST_POLL_MS);
+  window.addEventListener("focus", onWake);
+  document.addEventListener("visibilitychange", onWake);
+}
+
+function stopPolling() {
+  if (!pollTimer) return;
+  clearInterval(pollTimer);
+  pollTimer = null;
+  window.removeEventListener("focus", onWake);
+  document.removeEventListener("visibilitychange", onWake);
 }
 
 function subscribe(fn) {
   listeners.add(fn);
-  const onStorage = (event) => {
-    if (event.key === STORE_KEY) {
-      state = loadState();
-      fn();
-    }
-  };
-  window.addEventListener("storage", onStorage);
+  if (!state.loaded && !inflight) refreshCareNavigator();
+  startPolling();
   return () => {
     listeners.delete(fn);
-    window.removeEventListener("storage", onStorage);
+    if (!listeners.size) stopPolling();
   };
 }
 
-/** React hook: returns the whole Care Navigator store (re-renders on change). */
+const getSnapshot = () => state;
+
+/** React hook: { loaded, loading, error, chats, callbacks, quoteReports, notifications }. */
 export function useCareNavigatorStore() {
-  return useSyncExternalStore(subscribe, getState);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
-/** Clears local mock data and reseeds (handy while verifying the UI). */
-export function resetCareNavigatorDemo() {
-  commit(seedState());
+/* ---------------------------------------------------------------- */
+/* Shared writes                                                     */
+/* ---------------------------------------------------------------- */
+
+async function addHistory(caseType, caseId, action, note, actor) {
+  const staff = actor || getCurrentStaff();
+  await addRow(TABLES.history, { case_type: caseType, case_id: caseId, action, note: note || "", actor_name: staff.name });
 }
 
-const wait = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
-const nowIso = () => new Date().toISOString();
-
-function patchChat(chatId, updater) {
-  const s = getState();
-  commit({ ...s, chats: s.chats.map((c) => (c.id === chatId ? updater(c) : c)) });
-}
-
-function patchCallback(id, updater) {
-  const s = getState();
-  commit({ ...s, callbacks: s.callbacks.map((c) => (c.id === id ? updater(c) : c)) });
+async function addReport(caseType, caseId, report) {
+  const staff = getCurrentStaff();
+  const { ok } = await addRow(TABLES.reports, {
+    case_type: caseType,
+    case_id: caseId,
+    navigator_id: staff.id,
+    service: report.service,
+    original_cost: report.original ?? 0,
+    alternative_cost: report.alternative ?? 0,
+    savings_amount: report.savings || 0,
+    outcome: report.outcome,
+    clinic_source: report.clinic || "",
+    problem: report.problem,
+    research: report.research,
+    findings: report.findings,
+    evidence: report.evidence || "",
+  });
+  return ok;
 }
 
 /* ---------------------------------------------------------------- */
 /* Assignment notifications                                          */
 /* ---------------------------------------------------------------- */
 
-/**
- * Records an assignment alert for the new owner.
- * TODO: Connect api.php — type=add_data, table_name=navigator_notifications
- *   { staff_id, case_kind, case_id, member_name, from_staff_id, created_at, is_read }.
- *   Then poll with type=get_list&table_name=navigator_notifications&staff_id=<me>.
- */
-export function pushAssignmentNotification({ kind, caseId, name, fromName, toId, toName, link }) {
-  if (!toId) return;
-  const s = getState();
-  const alert = {
-    id: `N-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    kind,
-    caseId,
-    name,
-    fromName: fromName || "",
-    toId: String(toId),
-    toName: toName || "",
-    link: link || "",
-    at: nowIso(),
-    read: false,
-  };
-  commit({ ...s, notifications: [alert, ...s.notifications].slice(0, MAX_NOTIFICATIONS) });
-}
+const KIND_TO_TYPE = { Chat: "chat", Concierge: "quote", Callback: "callback" };
 
-export function markNotificationRead(id) {
-  // TODO: Connect api.php — type=update_data, table_name=navigator_notifications, id, is_read=1
-  const s = getState();
-  commit({ ...s, notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) });
-}
-
-export function markAllNotificationsRead(staffId) {
-  // TODO: Connect api.php — type=navigator_notifications_mark_all, staff_id
-  const s = getState();
-  commit({
-    ...s,
-    notifications: s.notifications.map((n) => (n.toId === String(staffId) ? { ...n, read: true } : n)),
+export async function pushAssignmentNotification({ kind, caseId, name, toId }) {
+  if (!ownerId(toId)) return;
+  await addRow(TABLES.notifications, {
+    recipient_admin_id: toId,
+    case_type: KIND_TO_TYPE[kind] || "chat",
+    case_id: idOf(caseId),
+    member_name: name || "",
+    is_read: 0,
   });
+  refreshCareNavigator();
 }
 
-function notifyIfReassigned(kind, record, before, actor, link) {
-  if (!record.assignedTo || record.assignedTo === before) return;
-  pushAssignmentNotification({
-    kind,
-    caseId: record.id,
-    name: record.name,
-    fromName: actor?.name,
-    toId: record.assignedTo,
-    toName: record.assignedName,
-    link,
-  });
+export async function markNotificationRead(id) {
+  state = { ...state, notifications: state.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) };
+  emit();
+  await updateRow(TABLES.notifications, id, { is_read: 1 });
+}
+
+export async function markAllNotificationsRead(staffId) {
+  const unread = state.notifications.filter((n) => sameId(n.toId, staffId) && !n.read);
+  state = { ...state, notifications: state.notifications.map((n) => (sameId(n.toId, staffId) ? { ...n, read: true } : n)) };
+  emit();
+  await Promise.all(unread.map((n) => updateRow(TABLES.notifications, n.id, { is_read: 1 })));
+}
+
+function notifyIfReassigned(kind, displayId, memberName, beforeId, afterId) {
+  if (!ownerId(afterId) || sameId(afterId, beforeId)) return;
+  pushAssignmentNotification({ kind, caseId: displayId, name: memberName, toId: afterId });
 }
 
 /* ---------------------------------------------------------------- */
-/* Staff directory (LIVE: admin table)                               */
+/* Staff directory (admin table)                                     */
 /* ---------------------------------------------------------------- */
 
 /**
- * Staff who can own cases: the current user plus every sub-admin / navigator.
- * Uses the existing `get_list` on table `admin`; falls back to the current user.
+ * Staff who can own cases. The main admin row has id 0, which the new tables
+ * use for "unassigned", so it is excluded from assignee lists by default.
  */
-export async function getStaffDirectory() {
+export async function getStaffDirectory({ includeMain = false } = {}) {
   const me = getCurrentStaff();
-  const staff = new Map([[me.id, { id: me.id, name: me.name, email: me.email }]]);
+  const staff = new Map();
+  if (includeMain || ownerId(me.id)) staff.set(me.id, { id: me.id, name: me.name, email: me.email });
   try {
-    const body = new FormData();
-    body.append("type", "get_list");
-    body.append("table_name", "admin");
-    const res = await apiRequest({ body });
-    (res?.data || []).forEach((row) => {
+    const res = await post({ type: "get_list", table_name: "admin" });
+    rowsOf(res).forEach((row) => {
       const id = String(row?.id ?? "").trim();
-      if (!id) return;
-      const name = String(row?.name || "").trim() || String(row?.email || "").split("@")[0] || `Staff #${id}`;
+      if (id === "" || (!includeMain && id === "0")) return;
+      const name =
+        String(row?.name || "").trim() || (id === "0" ? "Admin" : String(row?.email || "").split("@")[0]) || `Staff #${id}`;
       staff.set(id, { id, name, email: row?.email || "", adminType: row?.admin_type || "" });
     });
   } catch {
-    // offline / sub-admin without list access — current user only
+    // keep what we have
   }
   return Array.from(staff.values());
 }
 
 /* ---------------------------------------------------------------- */
-/* Quotes (LIVE: quotes table)                                       */
+/* Quotes (existing quotes table)                                    */
 /* ---------------------------------------------------------------- */
 
-/**
- * Fetches live Concierge quotes for My Work / Reports. Sub-admins only receive
- * quotes assigned to them (server-side `sub_admin_id` filter, same as quotes.jsx).
- */
 export async function fetchLiveQuotes({ isSubAdmin = false, staffId = "", maxPages = 3 } = {}) {
   const rows = [];
   for (let page = 1; page <= maxPages; page += 1) {
-    const body = new FormData();
-    body.append("type", "get_list");
-    body.append("table_name", "quotes");
-    body.append("page", page);
-    if (isSubAdmin && staffId) body.append("sub_admin_id", staffId);
+    const fields = { type: "get_list", table_name: "quotes", page };
+    if (isSubAdmin && staffId) fields.sub_admin_id = staffId;
     // eslint-disable-next-line no-await-in-loop
-    const res = await apiRequest({ body });
-    const data = Array.isArray(res?.data) ? res.data : [];
+    const res = await post(fields);
+    const data = rowsOf(res);
     rows.push(...data);
     const total = Number(res?.count) || 0;
     if (!data.length || rows.length >= total) break;
@@ -313,183 +650,182 @@ export async function fetchLiveQuotes({ isSubAdmin = false, staffId = "", maxPag
   return rows;
 }
 
-/** LIVE: updates status and/or assignee on an existing quote. */
 export async function updateQuoteStatusAndAssignee({ quoteId, status, subAdminId }) {
-  const body = new FormData();
-  body.append("type", "update_data");
-  body.append("table_name", "quotes");
-  body.append("id", quoteId);
-  if (status) body.append("quote_status", status);
-  if (subAdminId !== undefined) body.append("sub_admin_id", subAdminId || "0");
-  const res = await apiRequest({ body });
-  return Boolean(res);
+  const fields = {};
+  if (status) fields.quote_status = status;
+  if (subAdminId !== undefined) fields.sub_admin_id = subAdminId || "0";
+  return updateRow("quotes", quoteId, fields);
 }
 
-/**
- * Private navigator reports attached to a quote.
- * TODO: Connect api.php — type=add_data, table_name=navigator_reports
- *   { source:"quote", source_id:quoteId, service, original_cost, alternative_cost,
- *     savings, outcome, clinic, problem, research, findings, evidence, staff_id }.
- */
 export async function addQuoteReport(quoteId, report) {
-  await wait();
-  const s = getState();
-  const key = String(quoteId);
-  commit({ ...s, quoteReports: { ...s.quoteReports, [key]: [...(s.quoteReports[key] || []), report] } });
-  return { result: true };
+  const ok = await addReport("quote", quoteId, report);
+  await refreshCareNavigator();
+  return { result: ok };
 }
 
 /* ---------------------------------------------------------------- */
-/* Ask FareVet chats (MOCK)                                          */
+/* Ask FareVet chats                                                 */
 /* ---------------------------------------------------------------- */
 
-/**
- * TODO: Connect api.php — type=ask_farevet_chat_list (staff view of
- *   ask_farevet_sessions joined with users + pets), optional filters status/assigned.
- */
-export async function listAskFareVetChats() {
-  await wait(0);
-  return getState().chats;
+const findChat = (displayId) => state.chats.find((c) => c.id === displayId || c.dbId === idOf(displayId));
+
+/** Refreshes one thread's messages (the open chat polls this). */
+export async function loadChatMessages(displayId) {
+  const sessionId = idOf(displayId);
+  if (!sessionId) return [];
+  const rows = await fetchAll(TABLES.messages, { session_id: sessionId }).catch(() => []);
+  const fresh = rows.filter((r) => sameId(r.session_id, sessionId)).map(mapMessage);
+  const others = raw.messages.filter((m) => !sameId(m.sessionId, sessionId));
+  const prev = raw.messages.filter((m) => sameId(m.sessionId, sessionId));
+  raw.messages = [...others, ...fresh];
+  const changed = prev.length !== fresh.length || prev.some((m, i) => m.id !== fresh[i]?.id);
+  if (changed) rebuild();
+  return fresh;
 }
 
-export function markChatRead(chatId) {
-  // TODO: Connect api.php — type=ask_farevet_mark_seen, session_id
-  patchChat(chatId, (c) => ({ ...c, unread: 0 }));
+export function useChatThreadPolling(displayId, intervalMs = 4000) {
+  useEffect(() => {
+    if (!displayId) return undefined;
+    const tick = () => loadChatMessages(displayId);
+    const onWake = () => {
+      if (document.visibilityState !== "hidden") tick();
+    };
+    tick();
+    const t = setInterval(tick, intervalMs);
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [displayId, intervalMs]);
 }
 
-/**
- * Sends a Care Navigator reply (and optional files) to the member.
- * TODO: Connect api.php — upload each file with type=upload_data, then
- *   type=ask_farevet_sendmsg { session_id, staff_id, msg, attachments[] , sender:"navigator" }.
- */
-export async function sendNavigatorMessage(chatId, { text, attachments = [] }) {
-  await wait();
-  patchChat(chatId, (c) => ({
-    ...c,
-    status: c.status === "New" ? "In Review" : c.status,
-    messages: [
-      ...c.messages,
-      { id: `m-${Date.now()}`, role: "navigator", text, attachments, at: nowIso() },
-    ],
-  }));
-  return { result: true };
+export async function markChatRead(displayId) {
+  const chat = findChat(displayId);
+  if (!chat || !chat.unread) return;
+  raw.sessions = raw.sessions.map((s) => (sameId(s.id, chat.dbId) ? { ...s, unread_admin: 0 } : s));
+  rebuild();
+  await updateRow(TABLES.sessions, chat.dbId, { unread_admin: 0 });
 }
 
-/**
- * Updates status / owner / priority / flag and appends an internal audit entry.
- * TODO: Connect api.php — type=update_data, table_name=ask_farevet_sessions
- *   { id, status, assigned_admin_id, priority, flagged } and
- *   type=add_data, table_name=navigator_case_history { source:"chat", source_id, action, note, staff_id }.
- */
-export async function updateChatCase(chatId, patch, { action, note = "", actor } = {}) {
-  await wait();
-  const before = getState().chats.find((c) => c.id === chatId);
-  if (!before) return { result: false };
-  const next = {
-    ...before,
-    ...patch,
-    internalHistory: [{ action, note, at: nowIso(), by: actor?.name || "" }, ...(before.internalHistory || [])],
-  };
-  patchChat(chatId, () => next);
-  notifyIfReassigned("Chat", next, before.assignedTo, actor, `/ask-farevet-chat?id=${chatId}`);
-  return { result: true };
-}
-
-/** TODO: Connect api.php — table_name=navigator_reports, source:"chat". */
-export async function addChatReport(chatId, report, actor) {
-  await wait();
-  patchChat(chatId, (c) => ({
-    ...c,
-    status: c.status === "New" ? "In Review" : c.status,
-    guidanceReports: [...(c.guidanceReports || []), report],
-    internalHistory: [
-      {
-        action: `Guidance report: ${report.service}${report.savings ? ` · ${report.outcome === "confirmed" ? "Confirmed" : "Potential"} $${report.savings}` : ""}`,
-        note: report.findings,
-        at: nowIso(),
-        by: actor?.name || "",
-      },
-      ...(c.internalHistory || []),
-    ],
-  }));
-  return { result: true };
-}
-
-/* ---------------------------------------------------------------- */
-/* Callbacks (MOCK)                                                  */
-/* ---------------------------------------------------------------- */
-
-/** TODO: Connect api.php — type=get_list, table_name=ask_farevet_callbacks. */
-export async function listCallbacks() {
-  await wait(0);
-  return getState().callbacks;
-}
-
-function nextCallbackId() {
-  const max = getState().callbacks.reduce((m, c) => Math.max(m, Number(String(c.id).split("-")[1]) || 0), 100);
-  return `AF-${max + 1}`;
-}
-
-/**
- * Creates a callback request (from a chat or by staff).
- * TODO: Connect api.php — type=add_data, table_name=ask_farevet_callbacks
- *   { session_id, user_id, pet_id, phone, preferred_date, preferred_time, timezone, reason, status }.
- */
-export async function createCallback(data, actor) {
-  await wait();
-  const id = nextCallbackId();
-  const record = {
-    id,
-    status: "Requested",
-    assignedTo: "",
-    assignedName: "Unassigned",
-    notes: [],
-    created: Date.now(),
-    ...data,
-  };
-  const s = getState();
-  let chats = s.chats;
-  if (record.chatId) {
-    chats = chats.map((c) =>
-      c.id === record.chatId
-        ? {
-            ...c,
-            phone: record.phone || c.phone,
-            messages: [
-              ...c.messages,
-              {
-                id: `m-${Date.now()}`,
-                role: "navigator",
-                text: `Callback request logged for ${record.date} at ${record.time} (${String(record.tz).replace("America/", "")}). The team will confirm availability.`,
-                at: nowIso(),
-              },
-            ],
-            internalHistory: [
-              { action: `Callback ${id} requested`, note: record.reason, at: nowIso(), by: actor?.name || "" },
-              ...(c.internalHistory || []),
-            ],
-          }
-        : c,
-    );
+export async function sendNavigatorMessage(displayId, { text = "", files = [] }) {
+  const chat = findChat(displayId);
+  if (!chat) return { result: false };
+  const me = getCurrentStaff();
+  const attachments = [];
+  for (const file of files) {
+    // eslint-disable-next-line no-await-in-loop
+    const fileName = await uploadFile(file);
+    attachments.push({ file_name: fileName, name: file.name, size: file.size, type: file.type || "" });
   }
-  commit({ ...s, chats, callbacks: [record, ...s.callbacks] });
-  return { result: true, id };
-}
-
-/** TODO: Connect api.php — type=update_data, table_name=ask_farevet_callbacks { id, status, assigned_admin_id }. */
-export async function updateCallback(id, patch, actor) {
-  await wait();
-  const before = getState().callbacks.find((c) => c.id === id);
-  if (!before) return { result: false };
-  const next = { ...before, ...patch };
-  patchCallback(id, () => next);
-  notifyIfReassigned("Callback", next, before.assignedTo, actor, `/callbacks?id=${id}`);
+  const { ok } = await addRow(TABLES.messages, {
+    session_id: chat.dbId,
+    sender_role: "navigator",
+    sender_id: me.id,
+    message: text,
+    attachments,
+  });
+  if (!ok) return { result: false };
+  if (chat.status === "New") await updateRow(TABLES.sessions, chat.dbId, { status: "In Review" });
+  await loadChatMessages(displayId);
+  refreshCareNavigator();
   return { result: true };
 }
 
-/** TODO: Connect api.php — table_name=navigator_reports, source:"callback". */
-export async function addCallbackReport(id, report) {
-  await wait();
-  patchCallback(id, (c) => ({ ...c, notes: [...(c.notes || []), report] }));
+export async function updateChatCase(displayId, patch, { action, note = "", actor } = {}) {
+  const chat = findChat(displayId);
+  if (!chat) return { result: false };
+  const columns = {};
+  if (patch.status !== undefined) columns.status = patch.status;
+  if (patch.assignedTo !== undefined) columns.assigned_to = ownerId(patch.assignedTo) || 0;
+  if (patch.priority !== undefined) columns.priority = patch.priority;
+  if (patch.flagged !== undefined) columns.flagged = patch.flagged ? 1 : 0;
+  const ok = await updateRow(TABLES.sessions, chat.dbId, columns);
+  if (!ok) return { result: false };
+  await addHistory("chat", chat.dbId, action, note, actor);
+  if (patch.assignedTo !== undefined) notifyIfReassigned("Chat", chat.id, chat.name, chat.assignedTo, patch.assignedTo);
+  await refreshCareNavigator();
   return { result: true };
+}
+
+export async function addChatReport(displayId, report, actor) {
+  const chat = findChat(displayId);
+  if (!chat) return { result: false };
+  const ok = await addReport("chat", chat.dbId, report);
+  await addHistory(
+    "chat",
+    chat.dbId,
+    `Guidance report: ${report.service}${report.savings ? ` · ${report.outcome === "confirmed" ? "Confirmed" : "Potential"} $${report.savings}` : ""}`,
+    report.findings,
+    actor,
+  );
+  if (chat.status === "New") await updateRow(TABLES.sessions, chat.dbId, { status: "In Review" });
+  await refreshCareNavigator();
+  return { result: ok };
+}
+
+/* ---------------------------------------------------------------- */
+/* Callbacks                                                         */
+/* ---------------------------------------------------------------- */
+
+export async function createCallback(data, actor) {
+  const staff = actor || getCurrentStaff();
+  const chat = data.chatId ? findChat(data.chatId) : null;
+  const columns = {
+    session_id: chat?.dbId || 0,
+    user_id: chat?.userId || 0,
+    pet_id: chat?.pet?.id || 0,
+    request_type: "callback",
+    name: data.name || chat?.name || "",
+    email: data.email || chat?.email || "",
+    phone: data.phone || "",
+    zip_code: data.location || chat?.zip || "",
+    budget: data.budget || "",
+    preferred_date: data.date || "",
+    preferred_time: data.time || "",
+    timezone: data.tz || "",
+    reason: [data.reason, !chat && data.pet ? `Pet: ${data.pet}` : ""].filter(Boolean).join("\n"),
+    attachments: [],
+    status: "Requested",
+    assigned_to: 0,
+  };
+  const { ok, id } = await addRow(TABLES.callbacks, columns, {
+    name: columns.name,
+    phone: columns.phone,
+    session_id: columns.session_id,
+  });
+  if (!ok) return { result: false };
+  if (chat) {
+    const text = `Callback request logged for ${data.date} at ${data.time} (${String(data.tz).replace("America/", "")}). The team will confirm availability.`;
+    await addRow(TABLES.messages, { session_id: chat.dbId, sender_role: "navigator", sender_id: staff.id, message: text, attachments: [] });
+    await addHistory("chat", chat.dbId, `Callback ${id ? `AF-${id}` : ""} requested`.replace("  ", " "), data.reason, staff);
+    loadChatMessages(chat.id);
+  }
+  await refreshCareNavigator();
+  return { result: true, id: id ? `AF-${id}` : "" };
+}
+
+export async function updateCallback(displayId, patch, actor) {
+  const cb = state.callbacks.find((c) => c.id === displayId);
+  if (!cb) return { result: false };
+  const columns = {};
+  if (patch.status !== undefined) columns.status = patch.status;
+  if (patch.assignedTo !== undefined) columns.assigned_to = ownerId(patch.assignedTo) || 0;
+  const ok = await updateRow(TABLES.callbacks, cb.dbId, columns);
+  if (ok && patch.assignedTo !== undefined) notifyIfReassigned("Callback", cb.id, cb.name, cb.assignedTo, patch.assignedTo);
+  if (ok && patch.status !== undefined && patch.status !== cb.status) {
+    await addHistory("callback", cb.dbId, `Status: ${patch.status}`, "", actor);
+  }
+  await refreshCareNavigator();
+  return { result: ok };
+}
+
+export async function addCallbackReport(displayId, report) {
+  const cb = state.callbacks.find((c) => c.id === displayId);
+  if (!cb) return { result: false };
+  const ok = await addReport("callback", cb.dbId, report);
+  await refreshCareNavigator();
+  return { result: ok };
 }

@@ -7,7 +7,7 @@ import Select from "react-select";
 import { apiRequest } from "../../api/auth_api";
 import ProductTable from '../DataTable/productTable';
 import { edit2, trash } from "../icons/icon";
-import { parsePermittedPages } from "../../lib/adminSession";
+import { parseAdminPages } from "../../lib/adminSession";
 import { CARE_NAVIGATOR_PAGES, PAGE_PERMISSION_OPTIONS } from "../../lib/adminPermissions";
 
 // Labels come from lib/adminPermissions so they always match sidebar items and
@@ -59,7 +59,7 @@ const SubAdmin = () => {
 
   useEffect(() => {
     if (selectedItem2) {
-      const parsedPages = parsePermittedPages(selectedItem2.pages);
+      const parsedPages = parseAdminPages(selectedItem2.pages);
       const formattedPages = parsedPages.map(page => ({ value: page, label: page }));
       setselectPages(formattedPages);
       setRole(roleFromPages(parsedPages));
@@ -93,7 +93,7 @@ const SubAdmin = () => {
     body.append("admin_type", 'sub_admin');
     body.append("email", value?.email);
     body.append("password", value?.password);
-    body.append("pages", JSON.stringify((selectPages || []).map(item => item?.label).filter(Boolean)));
+    body.append("pages", JSON.stringify(parseAdminPages((selectPages || []).map(item => item?.value || item?.label))));
     console.log({ body });
     // return
     await apiRequest({ body })
@@ -124,7 +124,7 @@ const SubAdmin = () => {
     body.append("admin_type", 'sub_admin');
     body.append("email", value?.email);
     // body.append("password", value?.password);
-    body.append("pages", JSON.stringify((selectPages || []).map(item => item?.label).filter(Boolean)));
+    body.append("pages", JSON.stringify(parseAdminPages((selectPages || []).map(item => item?.value || item?.label))));
     body.append("id", selectedItem2?.id);
     console.log({ body });
     await apiRequest({ body })
@@ -222,7 +222,7 @@ const SubAdmin = () => {
       name: "Role",
       minwidth: "160px",
       cell: (row) =>
-        roleFromPages(parsePermittedPages(row.pages)) === "care_navigator" ? (
+        roleFromPages(parseAdminPages(row.pages)) === "care_navigator" ? (
           <span className="plusJakara_semibold" style={{ color: "#7222cf", background: "#efe3ff", borderRadius: 20, padding: "2px 9px", fontSize: 12 }}>
             FareVet Care Navigator
           </span>
@@ -238,7 +238,7 @@ const SubAdmin = () => {
       cell: (row) => {
         return (
           <div className="flex plusJakara_semibold gap-1">
-            {parsePermittedPages(row.pages).join(', ') || 'No found'}
+            {parseAdminPages(row.pages).join(', ') || 'No found'}
           </div>
         );
       },

@@ -53,6 +53,8 @@ import {
   getRoleLabel,
 } from "../../lib/adminPermissions";
 import useWorkItems, { countMine } from "../careNavigator/useWorkItems";
+import useInboxAlerts from "../careNavigator/useInboxAlerts";
+import useCurrentStaff from "../careNavigator/useCurrentStaff";
 import "../careNavigator/careNavigator.scss";
 import { useAuth } from "../authRoutes/useAuth";
 import { logofarevet } from "../icons/icon";
@@ -187,6 +189,19 @@ function MyWorkCounter() {
   return <span className="cn-nav-counter">{count}</span>;
 }
 
+/** Unread Ask FareVet chats / new callback requests for the logged-in staff member. */
+function InboxCounter({ kind }) {
+  const { unreadMessages, newCallbacks } = useInboxAlerts();
+  const count = kind === "askChat" ? unreadMessages : newCallbacks.length;
+  return <SidebarCountBadge count={count} />;
+}
+
+/** Sidebar footer name: real name from the admin table when login data has none. */
+function StaffFooterName({ fallback }) {
+  const me = useCurrentStaff();
+  return <>{me.name || fallback}</>;
+}
+
 /** Active-state override for items that share a path (My Work vs Closed Cases). */
 function isItemActive(item, location, isChildPath) {
   if (typeof item.isActive === "function") return item.isActive(location);
@@ -304,6 +319,9 @@ function renderMenuRow(
           </span>
         </div>
         {item.counter === "myWork" ? <MyWorkCounter /> : null}
+        {item.counter === "askChat" || item.counter === "callbacks" ? (
+          <InboxCounter kind={item.counter} />
+        ) : null}
         {item.hint ? <span className="cn-nav-hint">{item.hint}</span> : null}
         {item.badge &&
           item.items !== "Chat" &&
@@ -328,7 +346,10 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
   const user_type = window.localStorage.getItem("user_type");
   const adminData = getStoredAdmin();
 
-  const profileName = adminData.name || adminData.first_name || "Admin";
+  const profileName =
+    user_type === "vet"
+      ? adminData.name || adminData.first_name || "Vet"
+      : getCurrentStaff(adminData).name;
   const profileEmail = adminData.email || "admin@farevet.com";
 
   const role = getAdminRole(adminData, user_type);
@@ -543,12 +564,14 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
       Icon: HiOutlineChatBubbleLeftEllipsis,
       items: "Ask FareVet Chat",
       path: "/ask-farevet-chat",
+      counter: "askChat",
     },
     {
       badge: false,
       Icon: HiOutlinePhone,
       items: "Callbacks",
       path: "/callbacks",
+      counter: "callbacks",
     },
     {
       badge: false,
@@ -932,7 +955,7 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
                         )} */}
                         <div className="flex flex-col items-start min-w-0">
                           <span className="inter_semibold text-sm text-gray-900 truncate w-full text-left">
-                            {profileName}
+                            {user_type === "vet" ? profileName : <StaffFooterName fallback={profileName} />}
                           </span>
                           <span className="inter_regular text-xs text-gray-500 truncate w-full text-left">
                             {displayRole}

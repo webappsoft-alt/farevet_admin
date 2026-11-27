@@ -9,6 +9,7 @@ import {
   useCareNavigatorStore,
 } from "../../api/careNavigatorApi";
 import ReportFields from "../careNavigator/ReportFields";
+import { markCallbacksSeen } from "../careNavigator/useInboxAlerts";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
 import { getCurrentStaff } from "../../lib/adminPermissions";
 import {
@@ -84,6 +85,10 @@ function NewCallbackModal({ open, onClose, onCreated, me }) {
       return;
     }
     const res = await createCallback({ ...form, name: form.name.trim(), reason: form.reason.trim() }, me);
+    if (!res?.result) {
+      setError("The callback could not be saved. Please try again.");
+      return;
+    }
     onCreated?.(res?.id);
     onClose();
   };
@@ -196,8 +201,12 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
       }
       built = r;
     }
-    await updateCallback(callback.id, { status, assignedTo, assignedName: staffName(staff, assignedTo) }, me);
-    if (built) await addCallbackReport(callback.id, built);
+    const updated = await updateCallback(callback.id, { status, assignedTo, assignedName: staffName(staff, assignedTo) }, me);
+    const saved = built ? await addCallbackReport(callback.id, built) : { result: true };
+    if (!updated?.result || !saved?.result) {
+      setAlert({ type: "error", text: "Could not save to the server. Please try again." });
+      return;
+    }
     setReport(emptyCallReport());
     setAlert({ type: "success", text: withReport ? "Call report saved." : "Callback status updated." });
   };
@@ -208,7 +217,9 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
     <div className="cn-details">
       <div className="cn-details-top">
         <div>
-          <div className="cn-detail-id">CALLBACK {callback.id}</div>
+          <div className="cn-detail-id">
+            {callback.requestType === "details" ? "MEMBER DETAILS" : "CALLBACK"} {callback.id}
+          </div>
           <h2>{callback.name}</h2>
           <p className="cn-detail-intro">
             {callback.pet} · {callback.location} · {callback.assignedTo ? callback.assignedName || staffName(staff, callback.assignedTo) : "Unassigned"}
@@ -256,6 +267,34 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
           <div className="cn-k">What the member needs</div>
           <div className="cn-v">{callback.reason}</div>
         </div>
+        {callback.details
+          ? [
+              ["Service / procedure", callback.details.service],
+              ["Clinic", callback.details.clinic_name],
+              ["Quoted / billed amount", callback.details.quoted_amount],
+            ]
+              .filter(([, v]) => v)
+              .map(([k, v]) => (
+                <div className="cn-info" key={k}>
+                  <div className="cn-k">{k}</div>
+                  <div className="cn-v">{v}</div>
+                </div>
+              ))
+          : null}
+        {callback.attachments?.length ? (
+          <div className="cn-info wide">
+            <div className="cn-k">Attachments</div>
+            <div className="cn-v">
+              {callback.attachments.map((a) => (
+                <div key={a.id}>
+                  <a href={a.url} target="_blank" rel="noopener noreferrer">
+                    {a.name}
+                  </a>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
       {callback.chatId ? (
         <button className="cn-btn outline" type="button" style={{ marginTop: 12 }} onClick={() => onOpenChat(callback.chatId)}>
@@ -353,7 +392,7 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
 export default function Callbacks() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { callbacks } = useCareNavigatorStore();
+  const { callbacks, loaded } = useCareNavigatorStore();
   const staff = useStaffDirectory();
   const me = getCurrentStaff();
   const [filter, setFilter] = useState("All");
@@ -362,6 +401,11 @@ export default function Callbacks() {
 
   const selectedId = params.get("id") || callbacks[0]?.id || "";
   const selected = callbacks.find((c) => c.id === selectedId) || null;
+
+  // Opening a request clears its "new callback request" alert for this staff member.
+  useEffect(() => {
+    if (selected?.id) markCallbacksSeen([selected.id]);
+  }, [selected?.id]);
 
   const select = (id) => {
     const next = new URLSearchParams(params);
@@ -434,7 +478,10 @@ export default function Callbacks() {
               visible.map((c) => (
                 <button key={c.id} type="button" className={`cn-case ${selected?.id === c.id ? "selected" : ""}`} onClick={() => select(c.id)} aria-label={`Open callback ${c.id}`}>
                   <div className="cn-case-head">
-                    <strong>{c.name}</strong>
+                    <strong>
+                      {c.name}
+                      {c.requestType === "details" ? <span className="cn-pill" style={{ marginLeft: 6 }}>Details</span> : null}
+                    </strong>
                     <time>{formatDate(c.date)}</time>
                   </div>
                   <div className="cn-case-summary">{c.reason}</div>
@@ -447,7 +494,7 @@ export default function Callbacks() {
                 </button>
               ))
             ) : (
-              <div className="cn-empty">No callbacks match this filter.</div>
+              <div className="cn-empty">{loaded ? "No callbacks match this filter." : "Loading callbacks…"}</div>
             )}
           </div>
         </div>
