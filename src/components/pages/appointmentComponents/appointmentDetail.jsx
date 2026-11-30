@@ -64,12 +64,31 @@ const AppointmentDetail = () => {
 
   const userData = JSON.parse(window.localStorage.getItem("login_farevet_formData"));
 
+  // Opened from a link (e.g. a booking card in Ask FareVet chat) without router
+  // state: load the order by id. Only give up if that lookup finds nothing.
   useEffect(() => {
-    if (!selectedItem) {
-      message.error("Appointment details not found.");
-      navigate("/appointments");
-    }
-  }, [selectedItem, navigate]);
+    if (selectedItem) return undefined;
+    let alive = true;
+    const load = async () => {
+      const body = new FormData();
+      body.append("type", "get_list");
+      body.append("table_name", "orders");
+      body.append("id", id);
+      const res = await apiRequest({ body });
+      const row = (Array.isArray(res?.data) ? res.data : []).find((r) => String(r?.id) === String(id));
+      if (!alive) return;
+      if (row) {
+        setSelectedItem(row);
+      } else {
+        message.error("Appointment details not found.");
+        navigate("/appointments");
+      }
+    };
+    load();
+    return () => {
+      alive = false;
+    };
+  }, [selectedItem, id, navigate]);
 
   // ---- Handlers: Send Message ----
   const handleShowChatModal = () => {

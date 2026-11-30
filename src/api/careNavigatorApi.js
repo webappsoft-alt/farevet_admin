@@ -30,7 +30,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { apiRequest } from "./auth_api";
-import { adminImageUrl, getCurrentStaff } from "../lib/adminPermissions";
+import { adminImageUrl, getCurrentStaff, getNavigatorRole } from "../lib/adminPermissions";
 import { parseAdminProfile } from "../lib/adminSession";
 
 export const UPLOAD_BASE_URL = "https://danishgoheer.com/farevet_app/upload";
@@ -223,9 +223,14 @@ function senderMeta(value) {
   return parseJson(value, []).find((a) => a && typeof a === "object" && a.kind === "sender") || null;
 }
 
+/** Booking card posted by "Create booking" ({ kind: "booking", ... }), or null. */
+function bookingMeta(value) {
+  return parseJson(value, []).find((a) => a && typeof a === "object" && a.kind === "booking") || null;
+}
+
 function mapAttachments(value) {
   return parseJson(value, [])
-    .filter((a) => a && !(typeof a === "object" && a.kind === "sender"))
+    .filter((a) => a && !(typeof a === "object" && a.kind))
     .map((a, i) => {
       const fileName = typeof a === "string" ? a : a.file_name || "";
       return {
@@ -287,6 +292,7 @@ function mapMessage(row) {
     senderImage: role === "navigator" ? senderMeta(row.attachments)?.image || "" : "",
     text: row.message || "",
     attachments: mapAttachments(row.attachments),
+    booking: bookingMeta(row.attachments),
     at: toIso(row.created_at),
   };
 }
@@ -668,7 +674,9 @@ function notifyIfReassigned(kind, displayId, memberName, beforeId, afterId) {
 export async function getStaffDirectory({ includeMain = false } = {}) {
   const me = getCurrentStaff();
   const staff = new Map();
-  if (includeMain || ownerId(me.id)) staff.set(me.id, { id: me.id, name: me.name, email: me.email, image: me.image || "" });
+  if (includeMain || ownerId(me.id)) {
+    staff.set(me.id, { id: me.id, name: me.name, email: me.email, image: me.image || "", navigatorRole: me.navigatorRole || "" });
+  }
   try {
     const res = await post({ type: "get_list", table_name: "admin" });
     rowsOf(res).forEach((row) => {
@@ -687,6 +695,7 @@ export async function getStaffDirectory({ includeMain = false } = {}) {
         email: row?.email || "",
         image: adminImageUrl(profile.image || row?.image || ""),
         adminType: row?.admin_type || "",
+        navigatorRole: id === "0" ? "" : getNavigatorRole(row),
       });
     });
   } catch {
@@ -774,7 +783,7 @@ export async function markChatRead(displayId) {
   await updateRow(TABLES.sessions, chat.dbId, { unread_admin: 0 });
 }
 
-export async function sendNavigatorMessage(displayId, { text = "", files = [] }) {
+export async function sendNavigatorMessage(displayId, { text = "", files = [], extra = [] }) {
   const chat = findChat(displayId);
   if (!chat) return { result: false };
   const me = getCurrentStaff();
@@ -791,7 +800,7 @@ export async function sendNavigatorMessage(displayId, { text = "", files = [] })
     sender_role: "navigator",
     sender_id: me.id,
     message: text,
-    attachments: [sender, ...attachments],
+    attachments: [sender, ...extra, ...attachments],
   });
   if (!ok) return { result: false };
   if (chat.status === "New") await updateRow(TABLES.sessions, chat.dbId, { status: "In Review" });
@@ -900,4 +909,167 @@ export async function addCallbackReport(displayId, report) {
   const ok = await addReport("callback", cb.dbId, report);
   await refreshCareNavigator();
   return { result: ok };
+}
+
+/* ---------------------------------------------------------------- */
+/* Bookings — reuses the website's `orders` booking (no new tables)  */
+/* ---------------------------------------------------------------- */
+//
+// Same row the member's own website booking writes (BookingPageView → add_data
+// orders), so the booking shows in the member's Bookings page and in admin
+// Appointments, and whatever confirmation api.php sends for orders applies.
+// Differences: the navigator picks one confirmed slot (booking_date /
+// booking_time_12hour, as admins do when they approve), and `admin_note`
+// records who booked it from which chat.
+
+const claimFlag = (v) => ["1", "yes", "true"].includes(String(v ?? "").trim().toLowerCase()) || v === true || v === 1;
+
+/** Same rule as the website: claimed clinics receive the order, others go to Admin ("0"). */
+const isClinicManaged = (b) =>
+  claimFlag(b?.claim_business) || (!(b?.claim_business === 0 || b?.claim_business === "0") && claimFlag(b?.claim_business_status));
+
+function mapClinic(b) {
+  return {
+    id: String(b.id),
+    name: b.name || b.title || `Clinic #${b.id}`,
+    address: [b.address, b.address2].filter(Boolean).join(", "),
+    phone: b.phone || "",
+    email: b.email || "",
+    lat: b.lat || "0",
+    lng: b.lng || "0",
+    type: b.cat_name || b.business_type || "",
+    managed: isClinicManaged(b),
+  };
+}
+
+/** Clinic search over the existing `businesses` table (same as admin Business search). */
+export async function searchClinics(query) {
+  const q = String(query || "").trim();
+  if (q.length < 2) return [];
+  const res = await post({ type: "get_list", table_name: "businesses", search: q, page: 1 });
+  return rowsOf(res).map(unescapeRow).map(mapClinic);
+}
+
+/** The clinic's listed services (`services`.business_id), as the website booking uses. */
+export async function getClinicServices(businessId) {
+  if (!businessId) return [];
+  const res = await post({ type: "get_list", table_name: "services", business_id: businessId });
+  return rowsOf(res)
+    .map(unescapeRow)
+    .filter((r) => sameId(r.business_id, businessId))
+    .map((r) => ({
+      id: String(r.id),
+      name: r.service_name || r.service?.name || r.additional_service_name || "Service",
+      amount: Number(r.amount) || 0,
+      petType: r.pet_type || "",
+    }));
+}
+
+/** A member's pets (`pets`.user_id). */
+export async function getMemberPets(userId) {
+  if (!ownerId(userId)) return [];
+  const res = await post({ type: "get_list", table_name: "pets", user_id: userId });
+  return rowsOf(res)
+    .map(unescapeRow)
+    .filter((r) => sameId(r.user_id, userId))
+    .map((r) => ({ id: String(r.id), name: r.name || "Pet", species: r.species || "" }));
+}
+
+/** "13:30" → "01:30 PM" (the format `orders.booking_time_12hour` uses). */
+export function to12Hour(hhmm) {
+  const [h, m] = String(hhmm || "").split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return "";
+  const suffix = h >= 12 ? "PM" : "AM";
+  const hour = h % 12 || 12;
+  return `${String(hour).padStart(2, "0")}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+export const BOOKING_STATUSES = [
+  { value: "processing", label: "Confirmed with clinic", help: "Shows to the member as an upcoming, confirmed appointment." },
+  { value: "pending", label: "Pending clinic confirmation", help: "Clinic / FareVet still has to approve the slot." },
+];
+
+/**
+ * Creates the booking with the existing `orders` add_data and, when `chatId`
+ * is given, posts a confirmation card into that Ask FareVet chat (the member
+ * sees it on the next 4-second refresh).
+ *   member  { userId, name, email, phone, address }
+ *   clinic  mapClinic() row      service  getClinicServices() row
+ *   pet     { id, name, species } date "YYYY-MM-DD"  time "HH:MM"
+ */
+export async function createBooking({ member, clinic, service, pet, date, time, note = "", status = "processing", chatId = "" }) {
+  const me = getCurrentStaff();
+  const time12 = to12Hour(time);
+  const chat = chatId ? findChat(chatId) : null;
+  const columns = {
+    name: member?.name || "",
+    email: member?.email || "",
+    phone: member?.phone || "",
+    address: member?.address || "",
+    lat: clinic.lat || "0",
+    lng: clinic.lng || "0",
+    pet_type: pet?.species || "Pet",
+    schedule: [{ date, time: time12 }],
+    booking_date: date,
+    booking_time: `${time}:00`,
+    booking_time_12hour: time12,
+    user_id: member.userId,
+    store_id: clinic.id,
+    status,
+    note,
+    admin_note: `Booked by ${me.name}${chat ? ` from Ask FareVet chat ${chat.id}` : ""}`,
+    to_id: clinic.managed ? clinic.id : "0",
+    pet_id: pet?.id || 0,
+    order_type: "service",
+    service_id: [String(service.id)],
+    amount: service.amount || 0,
+  };
+  const res = await post({ type: "add_data", table_name: "orders", ...columns });
+  if (!isOk(res)) return { result: false, message: res?.message || "Booking could not be created." };
+
+  // Same follow-up the website booking does after a successful order.
+  await post({ type: "update_data", table_name: "users", id: member.userId, consultation: "1" }).catch(() => null);
+
+  // add_data returns no id: re-read the member's orders (get_data + own, like the website Bookings page).
+  let order = null;
+  try {
+    const list = await post({ type: "get_data", table_name: "orders", user_id: member.userId, own: 1 });
+    const rows = (Array.isArray(list?.data) ? list.data : rowsOf(list)).map(unescapeRow);
+    order =
+      rows
+        .filter((r) => sameId(r.store_id, clinic.id) && String(r.booking_date) === date)
+        .sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
+  } catch {
+    order = null;
+  }
+  const orderId = order?.id ? String(order.id) : "";
+  const orderNo = order?.order_no ? String(order.order_no) : "";
+
+  if (chat) {
+    const when = new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+    const card = {
+      kind: "booking",
+      order_id: orderId,
+      order_no: orderNo,
+      status,
+      clinic: clinic.name,
+      clinic_address: clinic.address,
+      clinic_phone: clinic.phone,
+      service: service.name,
+      amount: service.amount || 0,
+      date,
+      time: time12,
+      pet: pet?.name || "",
+      note,
+    };
+    const headline = status === "processing" ? "Your appointment is booked" : "Appointment request sent";
+    const text = [
+      `${headline}: ${service.name} at ${clinic.name} on ${when} at ${time12}.`,
+      orderNo ? `Booking #${orderNo}. You can also see it under Bookings in your account.` : "You can also see it under Bookings in your account.",
+    ].join(" ");
+    await sendNavigatorMessage(chat.id, { text, extra: [card] });
+    await addHistory("chat", chat.dbId, "Booking created", `${orderNo ? `#${orderNo} · ` : ""}${service.name} at ${clinic.name}, ${date} ${time12}`, me);
+    await refreshCareNavigator();
+  }
+  return { result: true, orderId, orderNo };
 }

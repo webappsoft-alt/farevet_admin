@@ -1,6 +1,8 @@
 import React, { useMemo } from "react";
 import { useCareNavigatorStore } from "../../api/careNavigatorApi";
 import useWorkItems from "../careNavigator/useWorkItems";
+import NavigatorActivity from "../careNavigator/NavigatorActivity";
+import { ROLE_MAIN, getAdminRole } from "../../lib/adminPermissions";
 import {
   REPORT_OUTCOMES,
   formatTimestamp,
@@ -232,6 +234,9 @@ export default function ReportsSavings() {
           )}
         </div>
       </div>
+
+      {/* Per-navigator chats / calls — Super Admin only (navigators see their own work in My Work). */}
+      {getAdminRole() === ROLE_MAIN ? <NavigatorActivity /> : null}
 
       <div className="cn-smallnote">
         Only count confirmed savings when the original and final comparable costs, and supporting evidence, have been

@@ -8,7 +8,17 @@ import { apiRequest } from "../../api/auth_api";
 import ProductTable from '../DataTable/productTable';
 import { edit2, trash } from "../icons/icon";
 import { buildPagesWithProfile, parseAdminPages, parseAdminProfile } from "../../lib/adminSession";
-import { CARE_NAVIGATOR_PAGES, PAGE_PERMISSION_OPTIONS, adminImageUrl } from "../../lib/adminPermissions";
+import {
+  CARE_NAVIGATOR_PAGES,
+  NAVIGATOR_BLOCKED_PAGES,
+  NAVIGATOR_ROLES,
+  PAGE_PERMISSION_OPTIONS,
+  adminImageUrl,
+  getNavigatorRole,
+  isNavigatorRoleValue,
+  navigatorRoleInfo,
+} from "../../lib/adminPermissions";
+import NavigatorRoleBadge from "../careNavigator/NavigatorRoleBadge";
 import { uploadFile } from "../../api/careNavigatorApi";
 import StaffAvatar from "../careNavigator/StaffAvatar";
 import { invalidateCurrentStaff } from "../careNavigator/useCurrentStaff";
@@ -20,10 +30,11 @@ const pagesOptions = PAGE_PERMISSION_OPTIONS;
 
 const ROLE_OPTIONS = [
   { value: "sub_admin", label: "Sub Admin (custom pages)" },
-  { value: "care_navigator", label: "FareVet Care Navigator" },
+  ...NAVIGATOR_ROLES.map((r) => ({ value: r.value, label: "Ask FareVet · " + r.label })),
 ];
 
-const roleFromPages = (pages) => (pages.includes("My Work") ? "care_navigator" : "sub_admin");
+/** "sub_admin" or one of the three Ask FareVet navigator roles. */
+const roleOfRow = (row) => getNavigatorRole(row) || "sub_admin";
 const SubAdmin = () => {
   // states-------
   const [isProcessing, setIsProcessing] = useState(false);
@@ -38,6 +49,8 @@ const SubAdmin = () => {
   const [selectedItem2, setselectedItem2] = useState(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [role, setRole] = useState("sub_admin");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const isNavigator = isNavigatorRoleValue(role);
   // Navigator profile (stored as markers in `pages` until admin.name / admin.image exist)
   const [profileName, setProfileName] = useState("");
   const [profileImage, setProfileImage] = useState("");
@@ -65,7 +78,7 @@ const SubAdmin = () => {
     JSON.stringify(
       buildPagesWithProfile(
         (selectPages || []).map((item) => item?.value || item?.label),
-        { name: profileName, image: profileImage },
+        { name: profileName, image: profileImage, role: isNavigator ? role : "" },
       ),
     );
   const [form] = Form.useForm();
@@ -73,18 +86,25 @@ const SubAdmin = () => {
   const handleChange = (selectedOption) => {
     const next = selectedOption || [];
     setselectPages(next);
-    setRole(roleFromPages(next.map((o) => o.value)));
+    // Removing "My Work" turns a navigator back into a plain sub-admin; adding it
+    // to a plain sub-admin makes them a Care Navigator. Otherwise keep the role.
+    const hasWork = next.some((o) => o.value === "My Work");
+    if (isNavigator && !hasWork) setRole("sub_admin");
+    if (!isNavigator && hasWork) setRole("care_navigator");
   };
 
-  // Care Navigator = a sub-admin with the navigator page preset. admin_type stays
-  // "sub_admin" so the existing api.php add/update/list and quote assignment keep working.
-  // TODO: Connect api.php — add an `admin_role` column if roles need to diverge further.
+  // Navigator roles = a sub-admin with the navigator page preset + an "@role=" marker.
+  // admin_type stays "sub_admin" so the existing api.php add/update/list and quote
+  // assignment keep working. Navigators never get the main Dashboard.
+  // TODO: Connect api.php — add an `admin_role` column (see BACKEND_SCHEMA_AND_API.md).
   const handleRoleChange = (event) => {
     const nextRole = event.target.value;
     setRole(nextRole);
-    if (nextRole === "care_navigator") {
+    if (isNavigatorRoleValue(nextRole)) {
       const current = (selectPages || []).map((o) => o.value);
-      const merged = Array.from(new Set([...CARE_NAVIGATOR_PAGES, ...current]));
+      const merged = Array.from(new Set([...CARE_NAVIGATOR_PAGES, ...current])).filter(
+        (page) => !NAVIGATOR_BLOCKED_PAGES.includes(page),
+      );
       setselectPages(merged.map((page) => ({ value: page, label: page })));
     } else {
       setselectPages((selectPages || []).filter((o) => !CARE_NAVIGATOR_PAGES.includes(o.value) || o.value === "Quotes"));
@@ -96,7 +116,7 @@ const SubAdmin = () => {
       const parsedPages = parseAdminPages(selectedItem2.pages);
       const formattedPages = parsedPages.map(page => ({ value: page, label: page }));
       setselectPages(formattedPages);
-      setRole(roleFromPages(parsedPages));
+      setRole(roleOfRow(selectedItem2));
       const profile = parseAdminProfile(selectedItem2.pages);
       setProfileName(profile.name);
       setProfileImage(profile.image);
@@ -118,6 +138,18 @@ const SubAdmin = () => {
   }, [selectedItem2, form]);
 
   console.log(selectedItem2);
+
+  // Navigators can't be given the main Dashboard (Super Admin only).
+  const visiblePageOptions = isNavigator
+    ? pagesOptions.filter((o) => !NAVIGATOR_BLOCKED_PAGES.includes(o.value))
+    : pagesOptions;
+
+  const filteredRows = (categories || []).filter((row) => {
+    if (roleFilter === "all" || !row || typeof row !== "object") return true;
+    const r = roleOfRow(row);
+    if (roleFilter === "navigators") return isNavigatorRoleValue(r);
+    return r === roleFilter;
+  });
 
   const getFilteredOptions = () => {
     const selectedValues = selectPages.map(option => option.value);
@@ -275,15 +307,10 @@ const SubAdmin = () => {
     },
     {
       name: "Role",
-      minwidth: "160px",
-      cell: (row) =>
-        roleFromPages(parseAdminPages(row.pages)) === "care_navigator" ? (
-          <span className="plusJakara_semibold" style={{ color: "#7222cf", background: "#efe3ff", borderRadius: 20, padding: "2px 9px", fontSize: 12 }}>
-            FareVet Care Navigator
-          </span>
-        ) : (
-          <span className="plusJakara_medium" style={{ color: "#5c6377", fontSize: 12 }}>Sub Admin</span>
-        ),
+      minwidth: "240px",
+      sortable: true,
+      selector: (row) => navigatorRoleInfo(roleOfRow(row))?.label || "Sub Admin",
+      cell: (row) => <NavigatorRoleBadge role={roleOfRow(row)} />,
     },
     {
       name: "Pages",
@@ -377,6 +404,22 @@ const SubAdmin = () => {
         <main className="lg:container p-4 mx-auto" style={{ minHeight: '90vh' }}>
           <div className="flex justify-between mb-4 gap-2 items-center w-full">
             <h4 className="plusJakara_bold mb-0">Sub-Admins</h4>
+            <select
+              className="form-select form-select-sm plusJakara_regular ms-auto"
+              style={{ width: 260 }}
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              aria-label="Filter by role"
+            >
+              <option value="all">All roles</option>
+              <option value="navigators">All Ask FareVet navigators</option>
+              {NAVIGATOR_ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+              <option value="sub_admin">Sub Admin (custom pages)</option>
+            </select>
             <button onClick={() => setModalOpen(true)} className="bg_primary text_white px-3 py-2 rounded-3 plusJakara_medium">Add</button>
           </div>
           <div className="mt-3 ">
@@ -397,7 +440,7 @@ const SubAdmin = () => {
                 setCurrentPage={setLastId2}
                 currentPage={lastId2}
                 columns={columns}
-                data={categories}
+                data={filteredRows}
                 setLastId={setLastId}
               />
             )}
@@ -521,15 +564,15 @@ const SubAdmin = () => {
                 </option>
               ))}
             </select>
-            {role === "care_navigator" ? (
+            {isNavigator ? (
               <p className="plusJakara_regular" style={{ fontSize: 12, color: "#6a38a0", marginTop: -6 }}>
-                Care Navigators land on My Work and see only: {CARE_NAVIGATOR_PAGES.join(", ")} (plus Dashboard and
-                Change Password). Add or remove pages below.
+                Lands on My Work and sees: {CARE_NAVIGATOR_PAGES.join(", ")} (plus Change Password). The main FareVet
+                Dashboard is Super Admin only. Add or remove pages below.
               </p>
             ) : null}
             <span className="plusJakara_medium">Select Pages</span>
             <Select
-              options={pagesOptions}
+              options={visiblePageOptions}
               value={selectPages}
               isMulti
               onChange={handleChange}

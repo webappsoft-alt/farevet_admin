@@ -76,22 +76,28 @@ function decode(value) {
   }
 }
 
-/** { name, image } stored in a sub-admin's `pages` value ("" when not set). */
+/** { name, image, role } stored in a sub-admin's `pages` value ("" when not set). */
 export function parseAdminProfile(rawPages) {
-  const profile = { name: "", image: "" };
+  const profile = { name: "", image: "", role: "" };
   if (rawPages == null) return profile;
   const items = Array.isArray(rawPages) ? rawPages : String(rawPages).replace(/\\/g, "").split(",");
   items.forEach((item) => {
     const label = cleanPageLabel(item);
     if (label.startsWith("@name=")) profile.name = decode(label.slice(6)).trim();
     if (label.startsWith("@image=")) profile.image = decode(label.slice(7)).trim();
+    if (label.startsWith("@role=")) profile.role = decode(label.slice(6)).trim();
   });
   return profile;
 }
 
-/** Page labels + profile markers, ready to JSON.stringify into `pages`. */
-export function buildPagesWithProfile(pages, { name = "", image = "" } = {}) {
+/**
+ * Page labels + profile markers, ready to JSON.stringify into `pages`.
+ * `role` is the Ask FareVet navigator role ("@role=navigator_vet"), kept here
+ * until the admin table gets its own role column.
+ */
+export function buildPagesWithProfile(pages, { name = "", image = "", role = "" } = {}) {
   const list = parseAdminPages(pages);
+  if (String(role).trim()) list.push(`@role=${encodeURIComponent(String(role).trim())}`);
   if (String(name).trim()) list.push(`@name=${encodeURIComponent(String(name).trim())}`);
   if (String(image).trim()) list.push(`@image=${encodeURIComponent(String(image).trim())}`);
   return list;

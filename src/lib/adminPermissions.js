@@ -8,7 +8,7 @@ export const ADMIN_UPLOAD_BASE = "https://danishgoheer.com/farevet_app/upload";
 export const adminImageUrl = (fileName) =>
   !fileName ? "" : /^https?:\/\//i.test(fileName) ? fileName : `${ADMIN_UPLOAD_BASE}/${fileName}`;
 
-/** Pages a FareVet Care Navigator gets by default (Sub-Admin form preset). */
+/** Pages every Ask FareVet navigator role gets by default (Sub-Admin form preset). */
 export const CARE_NAVIGATOR_PAGES = [
   "My Work",
   "Closed Cases",
@@ -16,10 +16,45 @@ export const CARE_NAVIGATOR_PAGES = [
   "Quotes",
   "Callbacks",
   "Reports & Savings",
+  "Appointments",
 ];
+
+/**
+ * The three Ask FareVet navigator roles. Stored as "@role=<value>" in the
+ * sub-admin's `pages` (see adminSession) while `admin_type` stays "sub_admin",
+ * so the live api.php add / update / list keeps working unchanged.
+ */
+export const NAVIGATOR_ROLES = [
+  { value: "care_navigator", label: "Care Navigator", short: "Care Navigator", tone: "purple" },
+  { value: "navigator_billing", label: "Navigator (Cost & Billing Support)", short: "Cost & Billing", tone: "blue" },
+  { value: "navigator_vet", label: "Navigator (Veterinary)", short: "Veterinary", tone: "green" },
+];
+export const NAVIGATOR_ROLE_VALUES = NAVIGATOR_ROLES.map((r) => r.value);
+export const isNavigatorRoleValue = (value) => NAVIGATOR_ROLE_VALUES.includes(String(value || ""));
+export const navigatorRoleInfo = (value) => NAVIGATOR_ROLES.find((r) => r.value === value) || null;
+
+/**
+ * Specific navigator role of an admin row / session ("" for non-navigators).
+ * Accounts created before the three roles existed (pages include "My Work",
+ * no marker) are Care Navigators.
+ */
+export function getNavigatorRole(admin = getStoredAdmin()) {
+  const type = String(admin?.admin_type || "").trim().toLowerCase();
+  if (isNavigatorRoleValue(type)) return type;
+  const marker = parseAdminProfile(admin?.pages).role;
+  if (isNavigatorRoleValue(marker)) return marker;
+  if (type === "care_navigator" || parseAdminPages(admin?.pages).includes("My Work")) return "care_navigator";
+  return "";
+}
 
 /** Always reachable for any logged-in admin account. */
 const ALWAYS_ALLOWED_PAGES = ["Dashboard", "Change Password"];
+/**
+ * Ask FareVet navigators never see the main FareVet Dashboard (Super Admin
+ * analytics), even if an old `pages` value still lists it.
+ */
+const NAVIGATOR_ALWAYS_ALLOWED_PAGES = ["Change Password"];
+export const NAVIGATOR_BLOCKED_PAGES = ["Dashboard"];
 const ALWAYS_ALLOWED_PATHS = ["/video-call"];
 
 /**
@@ -75,6 +110,8 @@ export const PAGE_PERMISSION_OPTIONS = Object.keys(PAGE_ROUTES).map((label) => (
 export const ROLE_MAIN = "main";
 export const ROLE_SUB_ADMIN = "sub_admin";
 export const ROLE_VET = "vet";
+/** Umbrella role for all three Ask FareVet navigator roles (see NAVIGATOR_ROLES). */
+export const ROLE_NAVIGATOR = "care_navigator";
 
 /**
  * Resolves the logged-in account's role.
@@ -89,8 +126,7 @@ export function getAdminRole(admin = getStoredAdmin(), userType = readUserType()
   if (userType === ROLE_VET) return ROLE_VET;
   const type = String(admin?.admin_type || "").trim().toLowerCase();
   if (!type || type === ROLE_MAIN) return ROLE_MAIN;
-  const pages = parseAdminPages(admin?.pages);
-  if (type === "care_navigator" || pages.includes("My Work")) return "care_navigator";
+  if (getNavigatorRole(admin)) return ROLE_NAVIGATOR;
   return ROLE_SUB_ADMIN;
 }
 
@@ -98,9 +134,9 @@ export function isRestrictedRole(role) {
   return role === ROLE_SUB_ADMIN || role === "care_navigator";
 }
 
-export function getRoleLabel(role) {
+export function getRoleLabel(role, admin = getStoredAdmin()) {
   if (role === ROLE_MAIN) return "Admin";
-  if (role === "care_navigator") return "FareVet Care Navigator";
+  if (role === ROLE_NAVIGATOR) return navigatorRoleInfo(getNavigatorRole(admin))?.label || "Care Navigator";
   if (role === ROLE_SUB_ADMIN) return "Sub Admin · FareVet";
   if (role === ROLE_VET) return "Vet";
   return "Admin";
@@ -119,6 +155,11 @@ export function getAllowedPages(admin = getStoredAdmin(), role = getAdminRole(ad
   if (role === ROLE_MAIN) return null;
   if (role === ROLE_VET) return ["Profile", "Chat"];
   const pages = parseAdminPages(admin?.pages);
+  if (role === ROLE_NAVIGATOR) {
+    return Array.from(new Set([...pages, ...NAVIGATOR_ALWAYS_ALLOWED_PAGES])).filter(
+      (page) => !NAVIGATOR_BLOCKED_PAGES.includes(page),
+    );
+  }
   return Array.from(new Set([...pages, ...ALWAYS_ALLOWED_PAGES]));
 }
 
@@ -140,7 +181,7 @@ export function isPathAllowed(pathname, admin = getStoredAdmin(), role = getAdmi
 /** Where an account should land after login or when it hits a blocked route. */
 export function getDefaultAdminPath(admin = getStoredAdmin(), role = getAdminRole(admin)) {
   if (role === ROLE_VET) return "/profile";
-  if (role === "care_navigator") return "/my-work";
+  if (role === ROLE_NAVIGATOR) return "/my-work";
   return "/dashboard";
 }
 
@@ -158,7 +199,7 @@ export function getCurrentStaff(admin = getStoredAdmin()) {
     profile.name ||
     String(admin?.name || fullName || "").trim() ||
     String(admin?.email || "").split("@")[0] ||
-    (role === ROLE_MAIN ? "Admin" : role === "care_navigator" ? "Care Navigator" : "Sub Admin");
+    (role === ROLE_MAIN ? "Admin" : role === ROLE_NAVIGATOR ? "Care Navigator" : "Sub Admin");
   return {
     id: id || "me",
     name,
@@ -166,6 +207,7 @@ export function getCurrentStaff(admin = getStoredAdmin()) {
     email: String(admin?.email || ""),
     image: adminImageUrl(profile.image || admin?.image || ""),
     role,
-    roleLabel: getRoleLabel(role),
+    navigatorRole: role === ROLE_NAVIGATOR ? getNavigatorRole(admin) : "",
+    roleLabel: getRoleLabel(role, admin),
   };
 }

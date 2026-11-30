@@ -44,6 +44,7 @@ import {
 
 import EditAppointmentModal from "./appointmentComponents/editAppointmentModal";
 import ChatMessageList from "./messages/chatMessageList";
+import BookingModal from "../careNavigator/BookingModal";
 
 
 const daysOfWeek = [
@@ -116,6 +117,7 @@ const Appointments = () => {
   const [totalDataCount, setTotalDataCount] = useState(0);
 
   const [showChatModal, setShowChatModal] = useState(false);
+  const [showAddBooking, setShowAddBooking] = useState(false);
   const [chatUserDetail, setChatUserDetail] = useState(null);
 
   const navigate = useNavigate();
@@ -417,11 +419,24 @@ const Appointments = () => {
 
   return (
     <main className="container m-auto height_calc flex-grow flex flex-col p-3">
-      <div className="flex w-full items-center flex-wrap">
+      <div className="flex w-full items-center flex-wrap gap-2 justify-between">
         <span className="text_dark plusJakara_medium text-2xl md:text-3xl">
           Appointments
         </span>
+        {/* Admin / navigator booking for an Ask FareVet member (same orders booking as the website). */}
+        <button
+          type="button"
+          onClick={() => setShowAddBooking(true)}
+          className="bg_primary text_white px-3 py-2 rounded-3 plusJakara_medium"
+        >
+          + Add appointment
+        </button>
       </div>
+      <BookingModal
+        open={showAddBooking}
+        onClose={() => setShowAddBooking(false)}
+        onBooked={() => handleFetchData(currentPage)}
+      />
       <div className="w-full my-4 overflow-x-auto pb-2">
         <div className="min-w-max">
           <Segmented

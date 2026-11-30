@@ -50,6 +50,7 @@ import {
   getAdminRole,
   getAllowedPages,
   getCurrentStaff,
+  getDefaultAdminPath,
   getRoleLabel,
 } from "../../lib/adminPermissions";
 import useWorkItems, { countMine } from "../careNavigator/useWorkItems";
@@ -361,7 +362,7 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
 
   const role = getAdminRole(adminData, user_type);
   const displayRole =
-    role === ROLE_VET ? adminData?.profession || "Vet" : getRoleLabel(role);
+    role === ROLE_VET ? adminData?.profession || "Vet" : getRoleLabel(role, adminData);
 
   const handleLogout = () => {
     window.localStorage.removeItem("isLogin_farevet_admin");
@@ -900,7 +901,8 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
                   <button
                     type="button"
                     onClick={() => {
-                      navigate(user_type === "vet" ? "/profile" : "/dashboard");
+                      // Navigators have no Dashboard access; send each role to its home page.
+                      navigate(user_type === "vet" ? "/profile" : getDefaultAdminPath(adminData, role));
                     }}
                     className="flex min-w-0 w-full items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-90"
                   >

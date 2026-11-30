@@ -2563,3 +2563,348 @@ $orange-bg: #fff4df;
     text-decoration: underline;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Booking modal (Create booking & send confirmation)                  */
+/* ------------------------------------------------------------------ */
+.cn-booking-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #24133f;
+  svg {
+    color: #7a2bdc;
+  }
+}
+.cn.cn-booking {
+  .cn-field {
+    display: block;
+    margin-bottom: 12px;
+    > span {
+      display: block;
+      font-size: 12px;
+      font-weight: 800;
+      margin: 0 0 6px;
+      color: #31344b;
+    }
+  }
+  .cn-booking-member {
+    background: #f7f2ff;
+    border: 1px solid #e8dcf8;
+    border-radius: 10px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: #4b3a66;
+  }
+  .cn-booking-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid #dadce5;
+    border-radius: 10px;
+    padding: 0 11px;
+    background: #fff;
+    color: #8a91a3;
+    &:focus-within {
+      border-color: #9b64ec;
+      box-shadow: 0 0 0 3px #9651de18;
+    }
+    input {
+      border: 0 !important;
+      box-shadow: none !important;
+      padding: 10px 0 !important;
+      flex: 1;
+      min-width: 0;
+    }
+  }
+  .cn-booking-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  .cn-booking-empty {
+    padding: 14px;
+    text-align: center;
+    color: #8a91a3;
+    font-size: 13px;
+  }
+  .cn-booking-clinic {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    border: 1px solid #ece6f5;
+    border-radius: 11px;
+    background: #fff;
+    padding: 10px 12px;
+    cursor: pointer;
+    color: #24133f;
+    > svg {
+      color: #7a2bdc;
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+    > div {
+      flex: 1;
+      min-width: 0;
+    }
+    strong {
+      display: block;
+      font-size: 13px;
+    }
+    small {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: #6b7084;
+      font-size: 11.5px;
+    }
+    &:hover,
+    &:focus-visible {
+      border-color: #b98cf0;
+      background: #fbf8ff;
+    }
+  }
+  .cn-booking-tag {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 800;
+    color: #137a4b;
+    background: #dcf5e8;
+    border-radius: 20px;
+    padding: 2px 8px;
+  }
+  .cn-booking-selected {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid #e2d4f6;
+    background: #fbf8ff;
+    border-radius: 11px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+    > svg {
+      color: #7a2bdc;
+      flex-shrink: 0;
+    }
+    > div {
+      flex: 1;
+      min-width: 0;
+    }
+    strong {
+      display: block;
+      font-size: 13px;
+    }
+    small {
+      color: #6b7084;
+      font-size: 11.5px;
+    }
+    .cn-btn {
+      min-height: 30px;
+      padding: 6px 11px;
+      font-size: 12px;
+    }
+  }
+  .cn-booking-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+    @media (max-width: 560px) {
+      grid-template-columns: 1fr;
+    }
+  }
+  .cn-booking-help {
+    display: block;
+    margin-top: 5px;
+    font-size: 11.5px;
+    color: #7a7090;
+  }
+  .cn-booking-warn {
+    font-size: 12px;
+    color: #8a4b00;
+    background: #fff4df;
+    border-radius: 9px;
+    padding: 8px 11px;
+    margin: 0 0 12px;
+  }
+  .cn-booking-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .cn-booking-review {
+    display: grid;
+    grid-template-columns: 90px 1fr;
+    gap: 7px 12px;
+    margin: 0 0 12px;
+    font-size: 13px;
+    dt {
+      color: #8a8199;
+      font-weight: 700;
+    }
+    dd {
+      margin: 0;
+      color: #24133f;
+      font-weight: 600;
+      small {
+        color: #6b7084;
+        font-weight: 500;
+      }
+    }
+  }
+}
+
+/* Booking confirmation card inside a chat bubble */
+.cn .cn-booking-card {
+  margin-top: 7px;
+  width: 280px;
+  max-width: 100%;
+  border: 1px solid #dfcdf6;
+  border-radius: 13px;
+  background: #fff;
+  overflow: hidden;
+  color: #24133f;
+  text-align: left;
+  .cn-booking-card-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 11px;
+    background: linear-gradient(110deg, #8e32f3, #6820ce);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    svg {
+      width: 15px;
+      height: 15px;
+    }
+    span {
+      margin-left: auto;
+      font-weight: 700;
+      opacity: 0.9;
+    }
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 62px 1fr;
+    gap: 4px 9px;
+    margin: 0;
+    padding: 9px 11px;
+    font-size: 12px;
+  }
+  dt {
+    color: #8a8199;
+    font-weight: 700;
+  }
+  dd {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  a {
+    display: block;
+    border-top: 1px solid #f0e9fa;
+    padding: 7px 11px;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #6a27bf;
+    text-decoration: none;
+  }
+}
+
+/* Super Admin: per-navigator activity */
+.cn .cn-activity {
+  margin-top: 22px;
+  background: #fff;
+  border: 1px solid $border;
+  border-radius: 16px;
+  box-shadow: $shadow;
+  padding: 18px;
+  .cn-activity-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    h3 {
+      margin: 2px 0 2px;
+      font-size: 18px;
+      font-weight: 800;
+    }
+  }
+  .cn-activity-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    select,
+    input {
+      @extend %cn-field;
+      width: auto;
+      padding: 7px 10px;
+    }
+  }
+  .cn-activity-scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 760px;
+    font-size: 13px;
+  }
+  th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: $muted;
+    padding: 8px 10px;
+    border-bottom: 1px solid $border;
+    white-space: nowrap;
+    &.num {
+      text-align: right;
+    }
+  }
+  td {
+    padding: 10px;
+    border-bottom: 1px solid #f2f2f5;
+    vertical-align: middle;
+    &.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+    }
+  }
+  tfoot td {
+    border-bottom: 0;
+    border-top: 2px solid $border;
+    font-weight: 800;
+  }
+  .cn-activity-who {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    strong {
+      display: block;
+      font-size: 13px;
+    }
+    small {
+      color: $muted;
+      font-size: 11.5px;
+    }
+  }
+  .cn-activity-note {
+    margin: 10px 0 0;
+    font-size: 11.5px;
+    color: $muted;
+  }
+}

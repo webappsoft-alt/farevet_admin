@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Image, Modal } from "antd";
-import { Calendar, FileText, Info, Paperclip, Phone, Send, X } from "lucide-react";
+import { Calendar, CalendarCheck, FileText, Info, Paperclip, Phone, Send, X } from "lucide-react";
 import {
   addChatReport,
   createCallback,
@@ -12,6 +12,7 @@ import {
   useChatThreadPolling,
 } from "../../api/careNavigatorApi";
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
+import BookingModal from "../careNavigator/BookingModal";
 import { StaffChip } from "../careNavigator/StaffAvatar";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
 import { getCurrentStaff } from "../../lib/adminPermissions";
@@ -144,6 +145,43 @@ function ChatAttachment({ attachment: a, width = 220 }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Confirmation card posted by "Create booking" (an `orders` row). */
+function BookingCard({ booking: b }) {
+  const when = b.date
+    ? `${new Date(`${b.date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}${b.time ? ` · ${b.time}` : ""}`
+    : b.time || "";
+  return (
+    <div className="cn-booking-card">
+      <div className="cn-booking-card-head">
+        <CalendarCheck aria-hidden />
+        {b.status === "pending" ? "Appointment requested" : "Appointment booked"}
+        {b.order_no ? <span>#{b.order_no}</span> : null}
+      </div>
+      <dl>
+        <dt>Clinic</dt>
+        <dd>{b.clinic}</dd>
+        <dt>Service</dt>
+        <dd>{b.service}</dd>
+        <dt>When</dt>
+        <dd>{when}</dd>
+        {b.pet ? (
+          <>
+            <dt>Pet</dt>
+            <dd>{b.pet}</dd>
+          </>
+        ) : null}
+        {b.clinic_phone ? (
+          <>
+            <dt>Phone</dt>
+            <dd>{b.clinic_phone}</dd>
+          </>
+        ) : null}
+      </dl>
+      {b.order_id ? <a href={`#/appointments/${b.order_id}`}>Open in Appointments →</a> : null}
     </div>
   );
 }
@@ -515,6 +553,7 @@ export default function AskFareVetChat() {
   const [showCallback, setShowCallback] = useState(false);
   const [actionAlert, setActionAlert] = useState("");
   const [reportOpen, setReportOpen] = useState(false);
+  const [bookingOpen, setBookingOpen] = useState(false);
   const messagesRef = useRef(null);
   const fileRef = useRef(null);
   const composerRef = useRef(null);
@@ -729,6 +768,7 @@ export default function AskFareVetChat() {
               <div key={m.id} className={`cn-bubble-wrap ${m.role === "member" ? "member" : "navigator"}`}>
                 <div>
                   {m.text ? <div className="cn-bubble">{m.text}</div> : null}
+                  {m.booking ? <BookingCard booking={m.booking} /> : null}
                   {(m.attachments || []).map((a) => (
                     <ChatAttachment key={a.id} attachment={a} />
                   ))}
@@ -893,6 +933,16 @@ export default function AskFareVetChat() {
             <span className="cn-chat-flag">
               {chat.flagged ? `⚑ Flagged for ${chat.assignedName || "review"}` : chat.status}
             </span>
+            <button
+              className="cn-btn primary block"
+              type="button"
+              style={{ marginBottom: 8 }}
+              onClick={() => setBookingOpen(true)}
+              disabled={!chat.userId || chat.userId === "0"}
+              title="Book an appointment at a FareVet clinic and send the confirmation in this chat"
+            >
+              <CalendarCheck /> Create booking &amp; send confirmation
+            </button>
             <div className="cn-side-actions">
               <button className="cn-btn outline" type="button" onClick={() => setShowCallback((v) => !v)}>
                 <Calendar /> Schedule callback
@@ -919,6 +969,13 @@ export default function AskFareVetChat() {
           </div>
         </section>
       </div>
+
+      <BookingModal
+        open={bookingOpen}
+        chat={chat}
+        onClose={() => setBookingOpen(false)}
+        onBooked={(res) => setActionAlert(`Booking ${res.orderNo ? `#${res.orderNo} ` : ""}created and confirmation sent to ${chat.name}.`)}
+      />
 
       <SavingsReportModal
         open={reportOpen}
