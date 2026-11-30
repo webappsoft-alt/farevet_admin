@@ -105,6 +105,111 @@ function MemberCard({ chat }) {
 }
 
 /* ---------------------------------------------------------------- */
+/* Attachments (chat bubbles + member requests)                       */
+/* ---------------------------------------------------------------- */
+
+const isImageAttachment = (a) => /^image\//.test(a?.type || "") || /\.(png|jpe?g|gif|webp)$/i.test(a?.name || a?.fileName || "");
+
+/** Image → thumbnail with antd full-size preview; other files → download card. */
+function ChatAttachment({ attachment: a, width = 220 }) {
+  const url = a.url;
+  if (isImageAttachment(a) && url) {
+    return (
+      <div style={{ marginTop: 7 }}>
+        <Image
+          src={url}
+          alt={a.name}
+          width={width}
+          style={{ maxHeight: width, objectFit: "cover", borderRadius: 12, border: "1px solid #ddcaef" }}
+          preview={{ zIndex: 2000, mask: "Click to view" }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="cn-attachment">
+      <span className="cn-attachment-icon">
+        <Paperclip />
+      </span>
+      <div>
+        <strong>{a.name}</strong>
+        <small>{formatFileSize(a.size)}</small>
+        <div>
+          {url ? (
+            <a href={url} target="_blank" rel="noopener noreferrer" download={a.name}>
+              Download file
+            </a>
+          ) : (
+            <span className="cn-expired">File unavailable</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Send your details" / "Request a call" submissions for this chat, including
+ * the estimate or bill the member attached on the website form.
+ */
+function MemberRequests({ requests }) {
+  if (!requests.length) return null;
+  return (
+    <article className="cn-member-requests" aria-label="Member requests and files">
+      <h4>Requests &amp; files</h4>
+      {requests.map((r) => (
+        <div className="cn-request-item" key={r.id}>
+          <div className="cn-request-head">
+            <span className={`cn-request-type ${r.requestType}`}>
+              {r.requestType === "details" ? "Details sent" : "Callback requested"}
+            </span>
+            <span className="cn-request-time">{formatShortTime(new Date(r.created).toISOString())}</span>
+          </div>
+          {r.details ? (
+            <dl className="cn-request-fields">
+              {r.details.service ? (
+                <>
+                  <dt>Service</dt>
+                  <dd>{r.details.service}</dd>
+                </>
+              ) : null}
+              {r.details.clinic_name ? (
+                <>
+                  <dt>Clinic</dt>
+                  <dd>{r.details.clinic_name}</dd>
+                </>
+              ) : null}
+              {r.details.quoted_amount ? (
+                <>
+                  <dt>Quoted</dt>
+                  <dd>{r.details.quoted_amount}</dd>
+                </>
+              ) : null}
+            </dl>
+          ) : null}
+          {r.requestType !== "details" && (r.date || r.time) ? (
+            <div className="cn-request-note">Preferred: {[r.date, r.time, r.tz].filter(Boolean).join(" · ")}</div>
+          ) : null}
+          {r.reason ? <p className="cn-request-note">{r.reason}</p> : null}
+          {r.attachments.length ? (
+            <div className="cn-request-files">
+              {r.attachments.map((a) => (
+                <ChatAttachment key={a.id} attachment={a} width={120} />
+              ))}
+            </div>
+          ) : r.requestType === "details" ? (
+            <div className="cn-request-note muted">No file attached</div>
+          ) : null}
+          <a className="cn-request-link" href={`#/callbacks?id=${r.id}`}>
+            Open {r.id} in Callbacks →
+          </a>
+        </div>
+      ))}
+    </article>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 /* Manage conversation                                               */
 /* ---------------------------------------------------------------- */
 
@@ -397,7 +502,7 @@ function QuickCallback({ chat, me, onDone, onCancel }) {
 export default function AskFareVetChat() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { chats, loaded } = useCareNavigatorStore();
+  const { chats, callbacks, loaded } = useCareNavigatorStore();
   const staff = useStaffDirectory();
   const me = getCurrentStaff();
 
@@ -522,6 +627,7 @@ export default function AskFareVetChat() {
   }
 
   const lastReport = (chat.guidanceReports || []).at(-1);
+  const chatRequests = (callbacks || []).filter((c) => c.chatId === chat.id).sort((a, b) => b.created - a.created);
   const lastSavings = latestSavingsReport(chat.guidanceReports);
 
   return (
@@ -623,44 +729,9 @@ export default function AskFareVetChat() {
               <div key={m.id} className={`cn-bubble-wrap ${m.role === "member" ? "member" : "navigator"}`}>
                 <div>
                   {m.text ? <div className="cn-bubble">{m.text}</div> : null}
-                  {(m.attachments || []).map((a) => {
-                    const url = a.url;
-                    const isImage = /^image\//.test(a.type || "") || /\.(png|jpe?g|gif|webp)$/i.test(a.name || "");
-                    if (isImage && url) {
-                      // Thumbnail; click opens antd's full-size preview (zoom / rotate / close).
-                      return (
-                        <div key={a.id} style={{ marginTop: 7 }}>
-                          <Image
-                            src={url}
-                            alt={a.name}
-                            width={220}
-                            style={{ maxHeight: 220, objectFit: "cover", borderRadius: 12, border: "1px solid #ddcaef" }}
-                            preview={{ zIndex: 2000, mask: "Click to view" }}
-                          />
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className="cn-attachment" key={a.id}>
-                        <span className="cn-attachment-icon">
-                          <Paperclip />
-                        </span>
-                        <div>
-                          <strong>{a.name}</strong>
-                          <small>{formatFileSize(a.size)}</small>
-                          <div>
-                            {url ? (
-                              <a href={url} download={a.name}>
-                                Download file
-                              </a>
-                            ) : (
-                              <span className="cn-expired">File unavailable</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {(m.attachments || []).map((a) => (
+                    <ChatAttachment key={a.id} attachment={a} />
+                  ))}
                   <div className="cn-bubble-meta">
                     {m.role === "navigator" ? (
                       <>
@@ -785,6 +856,7 @@ export default function AskFareVetChat() {
         <section className="cn-member-panel">
           <h3>Member details</h3>
           <MemberCard chat={chat} />
+          <MemberRequests requests={chatRequests} />
 
           <div>
             <div className="cn-savings-entry">

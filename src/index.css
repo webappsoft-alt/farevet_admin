@@ -18,3 +18,13 @@ body {
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+/*
+ * Tailwind's preflight sets `button { background-color: transparent }`, which
+ * beats antd 5's zero-specificity `:where(...)` styles, so primary buttons
+ * (e.g. Modal.confirm "OK") rendered white-on-white until hovered. Restore the
+ * solid default; antd's own hover / disabled / danger / ghost rules are more
+ * specific and still apply.
+ */
+.ant-btn-primary {
+  background-color: #1677ff;
+}
