@@ -7,8 +7,12 @@ import Select from "react-select";
 import { apiRequest } from "../../api/auth_api";
 import ProductTable from '../DataTable/productTable';
 import { edit2, trash } from "../icons/icon";
-import { parseAdminPages } from "../../lib/adminSession";
-import { CARE_NAVIGATOR_PAGES, PAGE_PERMISSION_OPTIONS } from "../../lib/adminPermissions";
+import { buildPagesWithProfile, parseAdminPages, parseAdminProfile } from "../../lib/adminSession";
+import { CARE_NAVIGATOR_PAGES, PAGE_PERMISSION_OPTIONS, adminImageUrl } from "../../lib/adminPermissions";
+import { uploadFile } from "../../api/careNavigatorApi";
+import StaffAvatar from "../careNavigator/StaffAvatar";
+import { invalidateCurrentStaff } from "../careNavigator/useCurrentStaff";
+import { invalidateStaffDirectory } from "../careNavigator/useStaffDirectory";
 
 // Labels come from lib/adminPermissions so they always match sidebar items and
 // route guards. (Legacy "Charity" / "Financing" / "Clinics" matched no page.)
@@ -34,6 +38,36 @@ const SubAdmin = () => {
   const [selectedItem2, setselectedItem2] = useState(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [role, setRole] = useState("sub_admin");
+  // Navigator profile (stored as markers in `pages` until admin.name / admin.image exist)
+  const [profileName, setProfileName] = useState("");
+  const [profileImage, setProfileImage] = useState("");
+  const [photoUploading, setPhotoUploading] = useState(false);
+
+  const handlePhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!/^image\//.test(file.type)) {
+      message.error("Please choose an image file.");
+      return;
+    }
+    setPhotoUploading(true);
+    try {
+      setProfileImage(await uploadFile(file));
+    } catch {
+      message.error("Photo upload failed. Please try again.");
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
+  const pagesPayload = () =>
+    JSON.stringify(
+      buildPagesWithProfile(
+        (selectPages || []).map((item) => item?.value || item?.label),
+        { name: profileName, image: profileImage },
+      ),
+    );
   const [form] = Form.useForm();
 
   const handleChange = (selectedOption) => {
@@ -63,6 +97,9 @@ const SubAdmin = () => {
       const formattedPages = parsedPages.map(page => ({ value: page, label: page }));
       setselectPages(formattedPages);
       setRole(roleFromPages(parsedPages));
+      const profile = parseAdminProfile(selectedItem2.pages);
+      setProfileName(profile.name);
+      setProfileImage(profile.image);
       form.setFieldsValue({
         email: selectedItem2?.email,
       });
@@ -75,6 +112,8 @@ const SubAdmin = () => {
       })
       setIsEditMode(false);
       setRole("sub_admin");
+      setProfileName("");
+      setProfileImage("");
     }
   }, [selectedItem2, form]);
 
@@ -93,14 +132,14 @@ const SubAdmin = () => {
     body.append("admin_type", 'sub_admin');
     body.append("email", value?.email);
     body.append("password", value?.password);
-    body.append("pages", JSON.stringify(parseAdminPages((selectPages || []).map(item => item?.value || item?.label))));
+    body.append("pages", pagesPayload());
     console.log({ body });
     // return
     await apiRequest({ body })
       .then(async (res) => {
         setIsProcessing(false)
         if (res) {
-          message.success("Sub-admin Added Successfully");
+          message.success("Sub-admin Added Successfully"); invalidateCurrentStaff(); invalidateStaffDirectory();
           form.resetFields();
           handleFetchAdmin()
           setModalOpen(false)
@@ -124,14 +163,14 @@ const SubAdmin = () => {
     body.append("admin_type", 'sub_admin');
     body.append("email", value?.email);
     // body.append("password", value?.password);
-    body.append("pages", JSON.stringify(parseAdminPages((selectPages || []).map(item => item?.value || item?.label))));
+    body.append("pages", pagesPayload());
     body.append("id", selectedItem2?.id);
     console.log({ body });
     await apiRequest({ body })
       .then(async (res) => {
         setIsProcessing(false)
         if (res) {
-          message.success("Sub-admin update Successfully");
+          message.success("Sub-admin update Successfully"); invalidateCurrentStaff(); invalidateStaffDirectory();
           form.resetFields();
           setModalOpen(false)
           handleFetchAdmin()
@@ -192,7 +231,7 @@ const SubAdmin = () => {
     await apiRequest({ body })
       .then(async (res) => {
         if (res) {
-          message.success("Sub-admin update Successfully");
+          message.success("Sub-admin update Successfully"); invalidateCurrentStaff(); invalidateStaffDirectory();
           form.setFieldsValue({
             email: '',
             password: '',
@@ -214,9 +253,25 @@ const SubAdmin = () => {
 
   const columns = [
     {
-      name: "Email",
+      name: "Navigator",
       sortable: true,
-      selector: (row) => row?.email || 'example@example.com',
+      minwidth: "240px",
+      selector: (row) => parseAdminProfile(row?.pages).name || row?.email || "",
+      cell: (row) => {
+        const profile = parseAdminProfile(row?.pages);
+        const staff = { id: row?.id, name: profile.name || String(row?.email || "").split("@")[0], email: row?.email, image: adminImageUrl(profile.image) };
+        return (
+          <div className="flex items-center gap-2 py-2" style={{ minWidth: 0 }}>
+            <StaffAvatar staff={staff} size={34} />
+            <div style={{ minWidth: 0 }}>
+              <div className="plusJakara_semibold" style={{ fontSize: 13 }}>
+                {profile.name || <span style={{ color: "#9aa0ae" }}>No name set</span>}
+              </div>
+              <div className="plusJakara_regular" style={{ fontSize: 12, color: "#6b7084" }}>{row?.email}</div>
+            </div>
+          </div>
+        );
+      },
     },
     {
       name: "Role",
@@ -362,6 +417,8 @@ const SubAdmin = () => {
           setIsEditMode(false)
           setselectPages([])
           setRole("sub_admin")
+          setProfileName("")
+          setProfileImage("")
         }}
         footer={null}
         maskClosable={false}
@@ -379,6 +436,38 @@ const SubAdmin = () => {
             <h5 className="plusJakara_medium mb-3 text-[#252C32]">
               {isEditMode ? "Edit Sub-Admin" : "Add Sub-Admin"}{" "}
             </h5>
+            <div className="d-flex align-items-center gap-3 mb-3">
+              <StaffAvatar
+                staff={{ name: profileName || form.getFieldValue("email") || "?", email: form.getFieldValue("email"), image: adminImageUrl(profileImage) }}
+                size={64}
+              />
+              <div className="d-flex flex-column gap-1">
+                <span className="plusJakara_medium">Profile photo</span>
+                <div className="d-flex gap-2">
+                  <label className="btn btn-sm btn-outline-secondary mb-0 plusJakara_medium" style={{ cursor: photoUploading ? "wait" : "pointer" }}>
+                    {photoUploading ? "Uploading…" : profileImage ? "Change photo" : "Upload photo"}
+                    <input type="file" accept="image/*" hidden onChange={handlePhoto} disabled={photoUploading} />
+                  </label>
+                  {profileImage ? (
+                    <button type="button" className="btn btn-sm btn-link text-danger p-0" onClick={() => setProfileImage("")}>
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
+                <span className="plusJakara_regular" style={{ fontSize: 11, color: "#8a8c9b" }}>
+                  Shown to members when this navigator replies.
+                </span>
+              </div>
+            </div>
+            <span className="plusJakara_medium">Navigator name</span>
+            <Input
+              size="large"
+              className="plusJakara_regular mb-3 mt-1"
+              placeholder="e.g. Jane Doe"
+              maxLength={80}
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+            />
             <span className="plusJakara_medium">Email</span>
             <Form.Item
               name="email"

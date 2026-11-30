@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Modal } from "antd";
-import { Calendar, FileText, Info, Paperclip, Phone, Send } from "lucide-react";
+import { Image, Modal } from "antd";
+import { Calendar, FileText, Info, Paperclip, Phone, Send, X } from "lucide-react";
 import {
   addChatReport,
   createCallback,
@@ -12,6 +12,7 @@ import {
   useChatThreadPolling,
 } from "../../api/careNavigatorApi";
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
+import { StaffChip } from "../careNavigator/StaffAvatar";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
 import { getCurrentStaff } from "../../lib/adminPermissions";
 import {
@@ -20,11 +21,13 @@ import {
   CHAT_PRIORITIES,
   CHAT_STATUSES,
   formatFileSize,
+  formatShortTime,
   formatTimestamp,
   futureDate,
   initials,
   latestSavingsReport,
   money,
+  staffLabel,
 } from "../../lib/careNavigator";
 import "../careNavigator/careNavigator.scss";
 
@@ -35,14 +38,8 @@ const ALLOWED_FILE = /\.(pdf|png|jpe?g|webp|txt|docx?|xlsx?|csv)$/i;
 const FILE_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx,.xls,.xlsx,.csv";
 
 
-function messageTime(at) {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return String(at || "");
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return sameDay
-    ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+/** Message / inbox times in Eastern Time (admin panel standard). */
+const messageTime = (at) => formatShortTime(at);
 
 /* ---------------------------------------------------------------- */
 /* Member details card                                               */
@@ -188,6 +185,10 @@ function ManageConversation({ chat, staff, me }) {
     <div className="cn-manage" aria-label="Chat case management">
       <h4>Manage conversation</h4>
       <p>Update status, assign an owner or escalate a case. Internal notes never appear in the member chat.</p>
+      <div style={{ marginBottom: 10, fontSize: 12 }}>
+        <span className="cn-muted" style={{ display: "block", marginBottom: 4 }}>Currently assigned to</span>
+        <StaffChip staff={chat.assignedTo ? staff.find((s) => String(s.id) === String(chat.assignedTo)) || { id: chat.assignedTo, name: chat.assignedName } : null} />
+      </div>
       <div className="cn-manage-grid">
         <div className="cn-field">
           <label htmlFor="cn-chat-status">Conversation status</label>
@@ -203,8 +204,8 @@ function ManageConversation({ chat, staff, me }) {
             <option value="">Unassigned</option>
             {staff.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
-                {String(s.id) === String(me.id) ? " (me)" : ""}
+                {staffLabel(s)}
+                {String(s.id) === String(me.id) ? " — me" : ""}
               </option>
             ))}
           </select>
@@ -248,7 +249,7 @@ function ManageConversation({ chat, staff, me }) {
               <option value="">Keep current owner</option>
               {staff.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {staffLabel(s)}
                 </option>
               ))}
             </select>
@@ -411,6 +412,7 @@ export default function AskFareVetChat() {
   const [reportOpen, setReportOpen] = useState(false);
   const messagesRef = useRef(null);
   const fileRef = useRef(null);
+  const composerRef = useRef(null);
 
   const activeId = params.get("id") || chats[0]?.id || "";
   const chat = chats.find((c) => c.id === activeId) || chats[0] || null;
@@ -490,6 +492,7 @@ export default function AskFareVetChat() {
       if (!res?.result) throw new Error("not sent");
       setDraft("");
       setPending([]);
+      if (composerRef.current) composerRef.current.style.height = "auto";
       setAttachAlert("");
     } catch {
       setAttachAlert("The message could not be sent. Please try again.");
@@ -622,6 +625,21 @@ export default function AskFareVetChat() {
                   {m.text ? <div className="cn-bubble">{m.text}</div> : null}
                   {(m.attachments || []).map((a) => {
                     const url = a.url;
+                    const isImage = /^image\//.test(a.type || "") || /\.(png|jpe?g|gif|webp)$/i.test(a.name || "");
+                    if (isImage && url) {
+                      // Thumbnail; click opens antd's full-size preview (zoom / rotate / close).
+                      return (
+                        <div key={a.id} style={{ marginTop: 7 }}>
+                          <Image
+                            src={url}
+                            alt={a.name}
+                            width={220}
+                            style={{ maxHeight: 220, objectFit: "cover", borderRadius: 12, border: "1px solid #ddcaef" }}
+                            preview={{ zIndex: 2000, mask: "Click to view" }}
+                          />
+                        </div>
+                      );
+                    }
                     return (
                       <div className="cn-attachment" key={a.id}>
                         <span className="cn-attachment-icon">
@@ -644,12 +662,25 @@ export default function AskFareVetChat() {
                     );
                   })}
                   <div className="cn-bubble-meta">
-                    {m.role === "navigator"
-                      ? m.senderName || "Care Navigator"
-                      : m.role === "guide"
-                        ? "FareVet Guide · automated"
-                        : chat.name}{" "}
-                    · {messageTime(m.at)}
+                    {m.role === "navigator" ? (
+                      <>
+                        <strong className="cn-meta-name">
+                          {String(m.senderId) === String(me.id) ? "You" : m.senderName || "Care Navigator"}
+                        </strong>
+                        <span className="cn-meta-role navigator">Care Navigator</span>
+                      </>
+                    ) : m.role === "guide" ? (
+                      <>
+                        <strong className="cn-meta-name">FareVet Guide</strong>
+                        <span className="cn-meta-role">Automated</span>
+                      </>
+                    ) : (
+                      <>
+                        <strong className="cn-meta-name">{chat.name}</strong>
+                        <span className="cn-meta-role member">Member</span>
+                      </>
+                    )}
+                    <span className="cn-meta-time">{messageTime(m.at)}</span>
                   </div>
                 </div>
               </div>
@@ -672,64 +703,81 @@ export default function AskFareVetChat() {
               if (!closed) addFiles(e.dataTransfer?.files);
             }}
           >
-            <div className="cn-composer-row">
-              <button
-                type="button"
-                className="cn-attach-btn"
-                title="Attach a file to the member message"
-                aria-label="Attach a file"
-                disabled={closed}
-                onClick={() => fileRef.current?.click()}
-              >
-                <Paperclip />
-              </button>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                hidden
-                accept={FILE_ACCEPT}
-                onChange={(e) => {
-                  addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
+            <div className={`cn-composer-box ${closed ? "is-disabled" : ""}`}>
+              {pending.length ? (
+                <div className="cn-pending-files" aria-live="polite">
+                  {pending.map(({ id, file }) => (
+                    <div className="cn-pending-file" key={id}>
+                      <Paperclip aria-hidden />
+                      <strong title={file.name}>{file.name}</strong>
+                      <small>{formatFileSize(file.size)}</small>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${file.name}`}
+                        title="Remove"
+                        onClick={() => setPending((p) => p.filter((x) => x.id !== id))}
+                      >
+                        <X aria-hidden />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <textarea
+                ref={composerRef}
                 aria-label="Navigator message"
-                rows={2}
+                rows={1}
                 value={draft}
                 disabled={closed}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     handleSend();
                   }
                 }}
-                placeholder={closed ? "Chat closed. Reopen to send a reply." : "Write a reply as FareVet Care Navigator..."}
+                placeholder={closed ? "This chat is closed. Reopen it to send a reply." : "Write a reply as FareVet Care Navigator…"}
               />
-              <button className="cn-btn primary" type="submit" disabled={closed || sending}>
-                <Send /> {sending ? "Sending…" : "Send"}
-              </button>
+              <div className="cn-composer-toolbar">
+                <button
+                  type="button"
+                  className="cn-composer-icon"
+                  title="Attach files (PDF, images, Office, text — up to 3 × 10 MB)"
+                  aria-label="Attach files"
+                  disabled={closed}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Paperclip aria-hidden />
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  hidden
+                  accept={FILE_ACCEPT}
+                  onChange={(e) => {
+                    addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <span className="cn-composer-hint">
+                  <kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> new line · drop files here
+                </span>
+                <button className="cn-composer-send" type="submit" disabled={closed || sending || (!draft.trim() && !pending.length)}>
+                  <Send aria-hidden />
+                  <span>{sending ? "Sending…" : "Send"}</span>
+                </button>
+              </div>
             </div>
-            <div className="cn-pending-files" aria-live="polite">
-              {pending.map(({ id, file }) => (
-                <div className="cn-pending-file" key={id}>
-                  <span aria-hidden>📎</span>
-                  <strong title={file.name}>{file.name}</strong>
-                  <small>{formatFileSize(file.size)}</small>
-                  <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setPending((p) => p.filter((x) => x.id !== id))}>
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="cn-attachment-alert" role="status">
-              {attachAlert}
-            </div>
-            <div className="cn-composer-note">
-              Attach PDF, images, Office files, or text documents (up to 3 files, 10 MB each). Drag and drop works too.
-            </div>
+            {attachAlert ? (
+              <div className="cn-attachment-alert" role="status">
+                {attachAlert}
+              </div>
+            ) : null}
           </form>
         </section>
 

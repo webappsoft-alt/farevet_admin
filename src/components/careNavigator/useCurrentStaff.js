@@ -6,9 +6,15 @@ import { getCurrentStaff } from "../../lib/adminPermissions";
 let cache = null;
 let inflight = null;
 
+/** Refetch after editing a profile in Sub-Admin so the header / footer update. */
+export function invalidateCurrentStaff() {
+  cache = null;
+  inflight = null;
+}
+
 /**
- * The logged-in staff identity, filling in the real name (or email name) from the
- * live `admin` table when the stored login response doesn't include one.
+ * The logged-in staff identity, using the live `admin` row (profile name, photo,
+ * email) when it has more than the stored login response.
  */
 export default function useCurrentStaff() {
   const [staff, setStaff] = useState(cache || []);
@@ -29,10 +35,14 @@ export default function useCurrentStaff() {
   return useMemo(() => {
     const me = getCurrentStaff();
     const row = staff.find((s) => String(s.id) === String(me.id));
-    const looksLikeFallback = !me.email && ["Admin", "Care Navigator", "Sub Admin"].includes(me.name);
-    if (!row || !looksLikeFallback) return me;
+    if (!row) return me;
+    const looksLikeFallback = !me.hasProfileName && (!me.email || ["Admin", "Care Navigator", "Sub Admin"].includes(me.name));
     const emailName = String(row.email || "").split("@")[0];
-    const name = row.name && row.name !== "Admin" ? row.name : emailName || me.name;
-    return { ...me, name, email: row.email || me.email };
+    const name = row.hasProfileName
+      ? row.name
+      : looksLikeFallback
+        ? (row.name && row.name !== "Admin" ? row.name : emailName) || me.name
+        : me.name;
+    return { ...me, name, email: row.email || me.email, image: row.image || me.image };
   }, [staff]);
 }

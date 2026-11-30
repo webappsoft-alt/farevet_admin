@@ -52,10 +52,49 @@ export function parseAdminPages(rawPages) {
   items.forEach((item) => {
     const label = cleanPageLabel(item);
     if (!label || label === "undefined" || label === "null" || seen.has(label)) return;
+    if (label.startsWith(PROFILE_PREFIX)) return; // profile markers are not pages
     seen.add(label);
     out.push(label);
   });
   return out;
+}
+
+/*
+ * Navigator profile (name + photo) storage.
+ * The `admin` table has no name / image columns, so the profile is stored as
+ * marker entries inside the existing `pages` list: "@name=<urlencoded>" and
+ * "@image=<upload file_name>". URL-encoding keeps commas, quotes and slashes out,
+ * so the markers survive api.php's escaping. Remove once `admin.name` / `admin.image` exist.
+ */
+const PROFILE_PREFIX = "@";
+
+function decode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** { name, image } stored in a sub-admin's `pages` value ("" when not set). */
+export function parseAdminProfile(rawPages) {
+  const profile = { name: "", image: "" };
+  if (rawPages == null) return profile;
+  const items = Array.isArray(rawPages) ? rawPages : String(rawPages).replace(/\\/g, "").split(",");
+  items.forEach((item) => {
+    const label = cleanPageLabel(item);
+    if (label.startsWith("@name=")) profile.name = decode(label.slice(6)).trim();
+    if (label.startsWith("@image=")) profile.image = decode(label.slice(7)).trim();
+  });
+  return profile;
+}
+
+/** Page labels + profile markers, ready to JSON.stringify into `pages`. */
+export function buildPagesWithProfile(pages, { name = "", image = "" } = {}) {
+  const list = parseAdminPages(pages);
+  if (String(name).trim()) list.push(`@name=${encodeURIComponent(String(name).trim())}`);
+  if (String(image).trim()) list.push(`@image=${encodeURIComponent(String(image).trim())}`);
+  return list;
 }
 
 /** Back-compat name; every caller now gets the normalized list. */

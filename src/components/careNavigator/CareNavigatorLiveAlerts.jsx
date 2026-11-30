@@ -71,7 +71,12 @@ export default function CareNavigatorLiveAlerts() {
     unreadChats.forEach((c) =>
       list.push({
         key: `chat:${c.id}:${c.lastMemberMessageId || c.activityAt}`,
-        title: (c.unreadCount || 1) > 1 ? `${c.unreadCount} new messages from ${c.name}` : `New message from ${c.name}`,
+        // A session with no member message yet = a brand-new Ask FareVet chat.
+        title: !c.lastMemberMessageId
+          ? `New Ask FareVet chat from ${c.name}`
+          : (c.unreadCount || 1) > 1
+            ? `${c.unreadCount} new messages from ${c.name}`
+            : `New message from ${c.name}`,
         body: c.lastMessage ? c.lastMessage.slice(0, 120) : `${c.id} · Ask FareVet chat`,
         link: `/ask-farevet-chat?id=${c.id}`,
         chatId: c.id,

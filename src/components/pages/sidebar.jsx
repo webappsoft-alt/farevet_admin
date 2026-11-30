@@ -55,6 +55,7 @@ import {
 import useWorkItems, { countMine } from "../careNavigator/useWorkItems";
 import useInboxAlerts from "../careNavigator/useInboxAlerts";
 import useCurrentStaff from "../careNavigator/useCurrentStaff";
+import StaffAvatar from "../careNavigator/StaffAvatar";
 import "../careNavigator/careNavigator.scss";
 import { useAuth } from "../authRoutes/useAuth";
 import { logofarevet } from "../icons/icon";
@@ -194,6 +195,12 @@ function InboxCounter({ kind }) {
   const { unreadMessages, newCallbacks } = useInboxAlerts();
   const count = kind === "askChat" ? unreadMessages : newCallbacks.length;
   return <SidebarCountBadge count={count} />;
+}
+
+/** Sidebar footer photo (or initials) for the logged-in staff member. */
+function StaffFooterAvatar() {
+  const me = useCurrentStaff();
+  return <StaffAvatar staff={me} size={36} />;
 }
 
 /** Sidebar footer name: real name from the admin table when login data has none. */
@@ -942,6 +949,7 @@ const SidebarMenu = ({ children, setToggled, toggled, setBroken }) => {
                   <DropdownMenu as="div" className="relative w-full">
                     <DropdownMenu.Button className="flex w-full items-center justify-between gap-3 rounded-lg p-2 transition-colors hover:bg-gray-50 border-none outline-none">
                       <div className="flex items-center gap-3 min-w-0">
+                        {user_type !== "vet" ? <StaffFooterAvatar /> : null}
                         {/* {adminData?.image ? (
                           <img
                             src={`${global.IMAGEURL}/${adminData.image}`}

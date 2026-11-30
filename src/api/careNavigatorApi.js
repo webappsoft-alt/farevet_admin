@@ -30,7 +30,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { apiRequest } from "./auth_api";
-import { getCurrentStaff } from "../lib/adminPermissions";
+import { adminImageUrl, getCurrentStaff } from "../lib/adminPermissions";
+import { parseAdminProfile } from "../lib/adminSession";
 
 export const UPLOAD_BASE_URL = "https://danishgoheer.com/farevet_app/upload";
 
@@ -83,7 +84,7 @@ async function fetchAll(tableName, filters = {}, maxPages = 10) {
     const total = Number(res?.count) || 0;
     if (!data.length || !total || rows.length >= total) break;
   }
-  return rows;
+  return rows.map(unescapeRow);
 }
 
 /**
@@ -124,19 +125,42 @@ export const fileUrl = (fileName) => (fileName ? `${UPLOAD_BASE_URL}/${fileName}
 function toIso(value) {
   if (!value) return new Date().toISOString();
   if (/^\d{9,10}$/.test(String(value))) return new Date(Number(value) * 1000).toISOString();
-  const d = new Date(String(value).replace(" ", "T"));
+  // api.php writes DATETIME values in UTC ("2026-11-30 05:43:55"), so parse them as UTC.
+  const str = String(value).trim();
+  const isoLike = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(str) ? `${str.replace(" ", "T")}Z` : str;
+  const d = new Date(isoLike);
   return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
 }
+
+/**
+ * api.php escapes quotes / backslashes in every text value it saves (PHP
+ * addslashes), so `don't` comes back as `don\'t` and JSON as `[{\"a\":1}]`.
+ * This undoes one level of that escaping (PHP stripslashes).
+ */
+export const stripSlashes = (value) => (typeof value === "string" ? value.replace(/\\(.)/g, "$1") : value);
+
+/** Unescapes every text column of a row read from the Ask FareVet / navigator tables. */
+const unescapeRow = (row) =>
+  row && typeof row === "object"
+    ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k, stripSlashes(v)]))
+    : row;
 
 function parseJson(value, fallback) {
   if (value == null || value === "") return fallback;
   if (typeof value === "object") return value;
-  try {
-    const parsed = JSON.parse(value);
-    return typeof parsed === "string" ? parseJson(parsed, fallback) : parsed ?? fallback;
-  } catch {
-    return fallback;
+  let text = String(value);
+  // Try as-is, then peel off any extra escaping levels left by repeated saves.
+  for (let i = 0; i < 4; i += 1) {
+    try {
+      const parsed = JSON.parse(text);
+      return typeof parsed === "string" ? parseJson(parsed, fallback) : parsed ?? fallback;
+    } catch {
+      const next = stripSlashes(text);
+      if (next === text) break;
+      text = next;
+    }
   }
+  return fallback;
 }
 
 const truthy = (v) => v === true || v === 1 || v === "1" || v === "true";
@@ -173,9 +197,35 @@ const staffName = (id) => {
 /* Row mapping                                                       */
 /* ---------------------------------------------------------------- */
 
+/**
+ * The replying navigator's profile for the member's chat. Prefers the live admin
+ * row (profile name / email name + photo) over the stored login data, which may
+ * have no name (it would otherwise fall back to the role, "Care Navigator").
+ */
+function senderProfile(staff) {
+  const row = (staffCache || []).find((s) => sameId(s.id, staff?.id));
+  const generic = ["Admin", "Care Navigator", "Sub Admin"].includes(staff?.name);
+  const name = staff?.hasProfileName || !generic ? staff?.name : row?.name || staff?.name;
+  return { kind: "sender", name: name || "Care Navigator", image: staff?.image || row?.image || "" };
+}
+
+const GENERIC_NAMES = ["", "Admin", "Care Navigator", "Sub Admin", "FareVet Care Navigator"];
+
+/** Real navigator name: the stored one unless it is a generic role label. */
+function navigatorName(storedName, senderId) {
+  const stored = String(storedName || "").trim();
+  if (!GENERIC_NAMES.includes(stored)) return stored;
+  return staffName(senderId) || stored || "Care Navigator";
+}
+
+/** Sender profile stored with a navigator message: { kind: "sender", name, image }. */
+function senderMeta(value) {
+  return parseJson(value, []).find((a) => a && typeof a === "object" && a.kind === "sender") || null;
+}
+
 function mapAttachments(value) {
   return parseJson(value, [])
-    .filter(Boolean)
+    .filter((a) => a && !(typeof a === "object" && a.kind === "sender"))
     .map((a, i) => {
       const fileName = typeof a === "string" ? a : a.file_name || "";
       return {
@@ -231,7 +281,10 @@ function mapMessage(row) {
     id: String(row.id),
     sessionId: String(row.session_id ?? ""),
     role,
-    senderName: role === "navigator" ? staffName(row.sender_id) : "",
+    // Older replies stored the generic "Care Navigator"; resolve the real sender instead.
+    senderName: role === "navigator" ? navigatorName(senderMeta(row.attachments)?.name, row.sender_id) : "",
+    senderId: String(row.sender_id ?? ""),
+    senderImage: role === "navigator" ? senderMeta(row.attachments)?.image || "" : "",
     text: row.message || "",
     attachments: mapAttachments(row.attachments),
     at: toIso(row.created_at),
@@ -615,15 +668,26 @@ function notifyIfReassigned(kind, displayId, memberName, beforeId, afterId) {
 export async function getStaffDirectory({ includeMain = false } = {}) {
   const me = getCurrentStaff();
   const staff = new Map();
-  if (includeMain || ownerId(me.id)) staff.set(me.id, { id: me.id, name: me.name, email: me.email });
+  if (includeMain || ownerId(me.id)) staff.set(me.id, { id: me.id, name: me.name, email: me.email, image: me.image || "" });
   try {
     const res = await post({ type: "get_list", table_name: "admin" });
     rowsOf(res).forEach((row) => {
       const id = String(row?.id ?? "").trim();
       if (id === "" || (!includeMain && id === "0")) return;
+      const profile = parseAdminProfile(row?.pages);
       const name =
-        String(row?.name || "").trim() || (id === "0" ? "Admin" : String(row?.email || "").split("@")[0]) || `Staff #${id}`;
-      staff.set(id, { id, name, email: row?.email || "", adminType: row?.admin_type || "" });
+        profile.name ||
+        String(row?.name || "").trim() ||
+        (id === "0" ? "Admin" : String(row?.email || "").split("@")[0]) ||
+        `Staff #${id}`;
+      staff.set(id, {
+        id,
+        name,
+        hasProfileName: Boolean(profile.name),
+        email: row?.email || "",
+        image: adminImageUrl(profile.image || row?.image || ""),
+        adminType: row?.admin_type || "",
+      });
     });
   } catch {
     // keep what we have
@@ -720,12 +784,14 @@ export async function sendNavigatorMessage(displayId, { text = "", files = [] })
     const fileName = await uploadFile(file);
     attachments.push({ file_name: fileName, name: file.name, size: file.size, type: file.type || "" });
   }
+  // First entry carries the replying navigator's name + photo for the member's chat.
+  const sender = senderProfile(me);
   const { ok } = await addRow(TABLES.messages, {
     session_id: chat.dbId,
     sender_role: "navigator",
     sender_id: me.id,
     message: text,
-    attachments,
+    attachments: [sender, ...attachments],
   });
   if (!ok) return { result: false };
   if (chat.status === "New") await updateRow(TABLES.sessions, chat.dbId, { status: "In Review" });
@@ -799,7 +865,13 @@ export async function createCallback(data, actor) {
   if (!ok) return { result: false };
   if (chat) {
     const text = `Callback request logged for ${data.date} at ${data.time} (${String(data.tz).replace("America/", "")}). The team will confirm availability.`;
-    await addRow(TABLES.messages, { session_id: chat.dbId, sender_role: "navigator", sender_id: staff.id, message: text, attachments: [] });
+    await addRow(TABLES.messages, {
+      session_id: chat.dbId,
+      sender_role: "navigator",
+      sender_id: staff.id,
+      message: text,
+      attachments: [senderProfile(staff)],
+    });
     await addHistory("chat", chat.dbId, `Callback ${id ? `AF-${id}` : ""} requested`.replace("  ", " "), data.reason, staff);
     loadChatMessages(chat.id);
   }

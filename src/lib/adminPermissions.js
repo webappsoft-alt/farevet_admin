@@ -2,7 +2,11 @@
 // permission unlocks. Used by the sidebar, the private route guard, login
 // redirects and the Sub-Admin form.
 
-import { getStoredAdmin, parseAdminPages } from "./adminSession";
+import { getStoredAdmin, parseAdminPages, parseAdminProfile } from "./adminSession";
+
+export const ADMIN_UPLOAD_BASE = "https://danishgoheer.com/farevet_app/upload";
+export const adminImageUrl = (fileName) =>
+  !fileName ? "" : /^https?:\/\//i.test(fileName) ? fileName : `${ADMIN_UPLOAD_BASE}/${fileName}`;
 
 /** Pages a FareVet Care Navigator gets by default (Sub-Admin form preset). */
 export const CARE_NAVIGATOR_PAGES = [
@@ -149,9 +153,19 @@ export function getCurrentStaff(admin = getStoredAdmin()) {
   const role = getAdminRole(admin);
   const id = String(admin?.user_id ?? admin?.id ?? "").trim();
   const fullName = [admin?.first_name, admin?.last_name].filter(Boolean).join(" ");
+  const profile = parseAdminProfile(admin?.pages);
   const name =
+    profile.name ||
     String(admin?.name || fullName || "").trim() ||
     String(admin?.email || "").split("@")[0] ||
     (role === ROLE_MAIN ? "Admin" : role === "care_navigator" ? "Care Navigator" : "Sub Admin");
-  return { id: id || "me", name, email: String(admin?.email || ""), role, roleLabel: getRoleLabel(role) };
+  return {
+    id: id || "me",
+    name,
+    hasProfileName: Boolean(profile.name),
+    email: String(admin?.email || ""),
+    image: adminImageUrl(profile.image || admin?.image || ""),
+    role,
+    roleLabel: getRoleLabel(role),
+  };
 }

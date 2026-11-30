@@ -18,6 +18,9 @@ import {
   useCareNavigatorStore,
 } from "../../api/careNavigatorApi";
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
+import StaffAvatar from "../careNavigator/StaffAvatar";
+import { parseAdminProfile } from "../../lib/adminSession";
+import { adminImageUrl } from "../../lib/adminPermissions";
 import { refreshWorkQuotes } from "../careNavigator/useWorkItems";
 import { getCurrentStaff } from "../../lib/adminPermissions";
 import {
@@ -25,9 +28,21 @@ import {
   latestSavingsReport,
   money,
   savingsTotals,
+  staffLabel,
 } from "../../lib/careNavigator";
 import "../careNavigator/careNavigator.scss";
 const { Option } = Select;
+
+/** admin row → { id, name, email, image } using the profile stored in pages. */
+const toStaff = (row) => {
+  const profile = parseAdminProfile(row?.pages);
+  return {
+    id: row?.id,
+    name: profile.name || String(row?.email || "").split("@")[0] || `Sub Admin #${row?.id}`,
+    email: row?.email || "",
+    image: adminImageUrl(profile.image),
+  };
+};
 
 const Quotes = () => {
   const [lastId, setLastId] = useState(1);
@@ -585,14 +600,30 @@ const Quotes = () => {
                     ) : // Main Admin sees Assign button
                       quote?.sub_admin_id !== "0" ? (
                         <span
-                          className="badge rounded-pill plusJakara_medium"
+                          className="badge rounded-pill plusJakara_medium d-inline-flex align-items-center"
+                          title={(() => {
+                            const owner = subAdmins.find((s) => String(s.id) === String(quote?.sub_admin_id));
+                            return owner ? staffLabel(toStaff(owner)) : "Assigned";
+                          })()}
                           style={{
                             backgroundColor: "#28a745",
                             fontSize: "0.65rem",
                             padding: "0.2rem 0.45rem",
+                            gap: 4,
+                            maxWidth: 150,
                           }}
                         >
-                          Assigned
+                          {(() => {
+                            const owner = subAdmins.find((s) => String(s.id) === String(quote?.sub_admin_id));
+                            return owner ? (
+                              <>
+                                <StaffAvatar staff={toStaff(owner)} size={14} />
+                                <span className="text-truncate">{toStaff(owner).name}</span>
+                              </>
+                            ) : (
+                              "Assigned"
+                            );
+                          })()}
                         </span>
                       ) : (
                         <button
@@ -1090,9 +1121,11 @@ const Quotes = () => {
                       (e.target.style.backgroundColor = "#fff")
                     }
                   >
+                    <div className="d-flex align-items-center gap-2">
+                    <StaffAvatar staff={toStaff(subAdmin)} size={32} />
                     <div className="d-flex flex-column">
                       <span className="plusJakara_semibold">
-                        {subAdmin?.name || "Sub Admin"}
+                        {toStaff(subAdmin).name}
                       </span>
                       <span
                         className="plusJakara_regular"
@@ -1100,6 +1133,7 @@ const Quotes = () => {
                       >
                         {subAdmin?.email}
                       </span>
+                    </div>
                     </div>
                   </div>
                 ))
@@ -1279,7 +1313,7 @@ const Quotes = () => {
                   <option value="">Unassigned</option>
                   {subAdmins.map((s) => (
                     <option key={s.id} value={String(s.id)}>
-                      {s.name || s.email || `Sub Admin #${s.id}`}
+                      {staffLabel(toStaff(s))}
                     </option>
                   ))}
                 </select>

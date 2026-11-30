@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { CircleDot, Info, User } from "lucide-react";
+import { CircleDot, Info } from "lucide-react";
 import useWorkItems from "../careNavigator/useWorkItems";
+import { StaffChip } from "../careNavigator/StaffAvatar";
 import useStaffDirectory from "../careNavigator/useStaffDirectory";
 import useCurrentStaff from "../careNavigator/useCurrentStaff";
 import "../careNavigator/careNavigator.scss";
@@ -142,8 +143,17 @@ export default function MyWork() {
                   {r.flagged ? " ⚑" : ""}
                 </span>
                 <span className="cn-work-owner">
-                  {isUnassigned(r.owner) ? <CircleDot aria-hidden color="#a5a8b5" /> : <User aria-hidden />}
-                  <span>{r.ownerName}</span>
+                  {isUnassigned(r.owner) ? (
+                    <>
+                      <CircleDot aria-hidden color="#a5a8b5" />
+                      <span>Unassigned</span>
+                    </>
+                  ) : (
+                    <StaffChip
+                      size={22}
+                      staff={staff.find((s) => String(s.id) === String(r.owner)) || { id: r.owner, name: r.ownerName }}
+                    />
+                  )}
                 </span>
                 <button className="cn-btn outline tiny" type="button" onClick={() => navigate(r.link)}>
                   Open

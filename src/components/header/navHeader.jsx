@@ -8,7 +8,19 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { arrowdown, logofarevet } from '../icons/icon';
 import AssignmentBell from '../careNavigator/AssignmentBell';
 import CareNavigatorLiveAlerts from '../careNavigator/CareNavigatorLiveAlerts';
+import StaffAvatar from '../careNavigator/StaffAvatar';
+import useCurrentStaff from '../careNavigator/useCurrentStaff';
 import { getAdminRole, ROLE_VET } from '../../lib/adminPermissions';
+
+/** Logged-in staff photo (or initials) for the top-right account button. */
+function HeaderStaffAvatar() {
+    const me = useCurrentStaff();
+    return (
+        <span title={[me.name, me.email].filter(Boolean).join(' · ')}>
+            <StaffAvatar staff={me} size={32} />
+        </span>
+    );
+}
 
 const NavHeader = ({ broken, setToggled, toggled }) => {
     const navigate = useNavigate();
@@ -64,7 +76,11 @@ const NavHeader = ({ broken, setToggled, toggled }) => {
                             ) : null}
                             <Menu as="div" className="relative">
                                 <Menu.Button className="relative flex items-center no-underline gap-2">
-                                    <img src={logofarevet} style={{ height: "30px", width: '30px', borderRadius: '50%' }} alt="" />
+                                    {getAdminRole() !== ROLE_VET ? (
+                                        <HeaderStaffAvatar />
+                                    ) : (
+                                        <img src={logofarevet} style={{ height: "30px", width: '30px', borderRadius: '50%' }} alt="" />
+                                    )}
                                     {/* <span className='hidden md:block text_dark plusJakara_regular'>Admin</span> */}
                                     <img src={arrowdown} style={{ height: '16px', width: 'auto' }} alt="" />
                                 </Menu.Button>

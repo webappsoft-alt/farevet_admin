@@ -5,6 +5,12 @@ import { getCurrentStaff } from "../../lib/adminPermissions";
 let cache = null;
 let inflight = null;
 
+/** Refetch on next use (e.g. after a navigator's name / photo changes). */
+export function invalidateStaffDirectory() {
+  cache = null;
+  inflight = null;
+}
+
 /** Staff who can own cases (live `admin` table), cached for the session. */
 export default function useStaffDirectory() {
   const [staff, setStaff] = useState(() => cache || [getCurrentStaff()]);

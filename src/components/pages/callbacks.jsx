@@ -9,6 +9,7 @@ import {
   useCareNavigatorStore,
 } from "../../api/careNavigatorApi";
 import ReportFields from "../careNavigator/ReportFields";
+import { StaffChip } from "../careNavigator/StaffAvatar";
 import { markCallbacksSeen } from "../careNavigator/useInboxAlerts";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
 import { getCurrentStaff } from "../../lib/adminPermissions";
@@ -28,6 +29,7 @@ import {
   outcomeHasSavings,
   outcomeLabel,
   savingsTotals,
+  staffLabel,
 } from "../../lib/careNavigator";
 import "../careNavigator/careNavigator.scss";
 
@@ -222,8 +224,11 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
           </div>
           <h2>{callback.name}</h2>
           <p className="cn-detail-intro">
-            {callback.pet} · {callback.location} · {callback.assignedTo ? callback.assignedName || staffName(staff, callback.assignedTo) : "Unassigned"}
+            {callback.pet} · {callback.location}
           </p>
+          <div style={{ fontSize: 12, marginTop: -10, marginBottom: 14 }}>
+            <StaffChip staff={callback.assignedTo ? staff.find((s) => String(s.id) === String(callback.assignedTo)) || { id: callback.assignedTo, name: callback.assignedName } : null} />
+          </div>
         </div>
         <StatusChip status={callback.status} />
       </div>
@@ -320,8 +325,8 @@ function CallbackDetail({ callback, staff, me, onOpenChat }) {
             <option value="">Unassigned</option>
             {staff.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
-                {String(s.id) === String(me.id) ? " (me)" : ""}
+                {staffLabel(s)}
+                {String(s.id) === String(me.id) ? " — me" : ""}
               </option>
             ))}
           </select>

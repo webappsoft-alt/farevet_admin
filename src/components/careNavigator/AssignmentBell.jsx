@@ -89,7 +89,11 @@ export default function AssignmentBell() {
           {unreadChats.map((c) => (
             <button key={`chat-${c.id}`} type="button" role="menuitem" className="cn-bell-item unread" onClick={() => go(`/ask-farevet-chat?id=${c.id}`)}>
               <strong>
-                {(c.unreadCount || 1) > 1 ? `${c.unreadCount} new messages` : "New message"}
+                {!c.lastMemberMessageId
+                  ? "New Ask FareVet chat"
+                  : (c.unreadCount || 1) > 1
+                    ? `${c.unreadCount} new messages`
+                    : "New message"}
               </strong>{" "}
               from {c.name}
               <span className="cn-bell-new">● {c.assignedTo ? "Yours" : "Unassigned"}</span>

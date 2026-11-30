@@ -32,12 +32,13 @@ export const CALLBACK_TIMES = [
   { value: "15:00", label: "3:00 PM" },
 ];
 
+/** First entry is the default: the admin panel works in US Eastern Time. */
 export const CALLBACK_TIMEZONES = [
-  { value: "America/New_York", label: "Eastern" },
-  { value: "America/Chicago", label: "Central" },
-  { value: "America/Denver", label: "Mountain" },
-  { value: "America/Los_Angeles", label: "Pacific" },
-  { value: "America/Toronto", label: "Toronto / Montreal" },
+  { value: "America/New_York", label: "America/New_York (Eastern Time)" },
+  { value: "America/Chicago", label: "America/Chicago (Central Time)" },
+  { value: "America/Denver", label: "America/Denver (Mountain Time)" },
+  { value: "America/Los_Angeles", label: "America/Los_Angeles (Pacific Time)" },
+  { value: "America/Toronto", label: "America/Toronto (Toronto / Montreal)" },
 ];
 
 export const CALL_PROBLEM_CATEGORIES = [
@@ -115,11 +116,37 @@ export function formatClock(hhmm) {
   return `${h % 12 || 12}:${String(m || 0).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
 }
 
+/** The admin panel shows every time in US Eastern (ET / EST / EDT). */
+export const ADMIN_TIME_ZONE = "America/New_York";
+
+/** Formats an ISO timestamp in Eastern Time; adds " ET" whenever a clock time is shown. */
 export function formatTimestamp(iso, opts = { dateStyle: "medium", timeStyle: "short" }) {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return String(iso);
-  return date.toLocaleString("en-US", opts);
+  const text = date.toLocaleString("en-US", { ...opts, timeZone: ADMIN_TIME_ZONE });
+  const hasTime = Boolean(opts.timeStyle || opts.hour || opts.minute);
+  return hasTime ? `${text} ET` : text;
+}
+
+/** "3:42 PM ET" today, otherwise "Nov 27" — in Eastern Time. */
+export function formatShortTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso || "");
+  const day = (d) => d.toLocaleDateString("en-US", { timeZone: ADMIN_TIME_ZONE });
+  return day(date) === day(new Date())
+    ? `${date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: ADMIN_TIME_ZONE })} ET`
+    : date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: ADMIN_TIME_ZONE });
+}
+
+/** "[JD] Jane Doe (jane@farevet.com)" — used in assignee dropdowns. */
+export function staffLabel(staff) {
+  if (!staff) return "Unassigned";
+  const name = String(staff.name || "").trim();
+  const email = String(staff.email || "").trim();
+  const display = name || email || `Staff #${staff.id}`;
+  const showEmail = Boolean(name) && email && email.split("@")[0] !== name && email !== name;
+  return `[${initials(display)}] ${display}${showEmail ? ` (${email})` : ""}`;
 }
 
 export function formatTimeZone(tz) {
