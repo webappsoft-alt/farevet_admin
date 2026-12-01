@@ -135,9 +135,22 @@ function toIso(value) {
 /**
  * api.php escapes quotes / backslashes in every text value it saves (PHP
  * addslashes), so `don't` comes back as `don\'t` and JSON as `[{\"a\":1}]`.
- * This undoes one level of that escaping (PHP stripslashes).
+ *
+ * Undoes api.php's escaping. Text can come back escaped more than once (a
+ * line break stored as backslash + n, an apostrophe behind three backslashes), so
+ * peel up to 4 layers: backslash-n / -t become a real newline / tab and
+ * backslash-x becomes x. Stops as soon as a pass changes nothing.
  */
-export const stripSlashes = (value) => (typeof value === "string" ? value.replace(/\\(.)/g, "$1") : value);
+export const stripSlashes = (value) => {
+  if (typeof value !== "string" || !value.includes("\\")) return value;
+  let out = value;
+  for (let i = 0; i < 4 && out.includes("\\"); i += 1) {
+    const next = out.replace(/\\([\s\S])/g, (_, c) => (c === "n" ? "\n" : c === "t" ? "\t" : c === "r" ? "" : c));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+};
 
 /** Unescapes every text column of a row read from the Ask FareVet / navigator tables. */
 const unescapeRow = (row) =>
@@ -658,9 +671,106 @@ export async function markAllNotificationsRead(staffId) {
   await Promise.all(unread.map((n) => updateRow(TABLES.notifications, n.id, { is_read: 1 })));
 }
 
+/** True when `afterId` is a real navigator and differs from the previous owner. */
+const isNewAssignment = (beforeId, afterId) => Boolean(ownerId(afterId)) && !sameId(afterId, beforeId);
+
 function notifyIfReassigned(kind, displayId, memberName, beforeId, afterId) {
-  if (!ownerId(afterId) || sameId(afterId, beforeId)) return;
+  if (!isNewAssignment(beforeId, afterId)) return;
   pushAssignmentNotification({ kind, caseId: displayId, name: memberName, toId: afterId });
+}
+
+/* ---------------------------------------------------------------- */
+/* Assignment email (api.php: action = send_navigator_assignment_email) */
+/* ---------------------------------------------------------------- */
+
+/**
+ * Admin panel base for deep links: REACT_APP_ADMIN_URL when set, otherwise the
+ * URL this panel is running on (HashRouter, so routes go after "#").
+ */
+function adminBaseUrl() {
+  const fromEnv = String(process.env.REACT_APP_ADMIN_URL || "").trim().replace(/\/+$/, "");
+  if (fromEnv) return fromEnv;
+  if (typeof window === "undefined" || !window.location) return "";
+  return `${window.location.origin}${window.location.pathname}`.replace(/\/+$/, "");
+}
+
+const adminLink = (route) => `${adminBaseUrl()}/#${route}`;
+const clip = (text, max = 300) => {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
+/**
+ * Fire-and-forget email to the navigator who was just given a chat or request.
+ * Never awaited and never throws: the assignment itself is already saved, and a
+ * failed / missing api.php handler must not block or break the admin UI.
+ */
+function sendNavigatorAssignmentEmail(payload, { dryRun = false } = {}) {
+  const navigator = (staffCache || []).find((s) => sameId(s.id, payload.navigator_id)) || {};
+  const body = {
+    action: "send_navigator_assignment_email",
+    navigator_id: String(payload.navigator_id || ""),
+    navigator_email: navigator.email || "",
+    navigator_name: navigator.name || "",
+    assignment_type: payload.assignment_type,
+    reference_id: payload.reference_id,
+    member_name: payload.member_name || "",
+    member_email: payload.member_email || "",
+    service_or_topic: clip(payload.service_or_topic, 200),
+    notes: clip(payload.notes, 1000),
+    attachment_url: payload.attachment_url || "",
+    admin_direct_link: payload.admin_direct_link,
+  };
+  if (dryRun) return body;
+  try {
+    Promise.resolve(post(body)).catch(() => null);
+  } catch {
+    // ignore: email is best-effort
+  }
+  return body;
+}
+
+/** Email payload for an Ask FareVet chat assignment (CH-n). */
+function chatAssignmentEmail(chat, navigatorId, note, options) {
+  const memberMessages = (chat.messages || []).filter((m) => m.role === "member");
+  const firstQuestion = memberMessages.find((m) => m.text)?.text || "";
+  const lastFile = [...memberMessages].reverse().flatMap((m) => [...(m.attachments || [])].reverse()).find((a) => a.url);
+  const pet = [chat.pet?.name, chat.pet?.species].filter(Boolean).join(", ");
+  return sendNavigatorAssignmentEmail({
+    navigator_id: navigatorId,
+    assignment_type: "chat",
+    reference_id: chat.id,
+    member_name: chat.name,
+    member_email: chat.email,
+    service_or_topic: firstQuestion || (pet ? `Ask FareVet chat about ${pet}` : "Ask FareVet chat"),
+    notes: [note, pet ? `Pet: ${pet}` : "", chat.zip ? `ZIP: ${chat.zip}` : "", chat.priority && chat.priority !== "Normal" ? `Priority: ${chat.priority}` : ""]
+      .filter(Boolean)
+      .join(" · "),
+    attachment_url: lastFile?.url || "",
+    admin_direct_link: adminLink(`/ask-farevet-chat?id=${chat.id}`),
+  }, options);
+}
+
+/** Email payload for a callback / "Send your details" request assignment (AF-n). */
+function requestAssignmentEmail(cb, navigatorId, options) {
+  const isDetails = cb.requestType === "details";
+  const when = [cb.date, cb.time, cb.tz].filter(Boolean).join(" ");
+  const details = cb.details
+    ? [cb.details.clinic_name ? `Clinic: ${cb.details.clinic_name}` : "", cb.details.quoted_amount ? `Quoted: ${cb.details.quoted_amount}` : ""]
+    : [];
+  return sendNavigatorAssignmentEmail({
+    navigator_id: navigatorId,
+    assignment_type: "request",
+    reference_id: cb.id,
+    member_name: cb.name,
+    member_email: cb.email,
+    service_or_topic: isDetails ? cb.details?.service || clip(cb.reason, 120) || "Details request" : `Callback request${when ? ` · ${when}` : ""}`,
+    notes: [cb.reason, ...details, cb.phone ? `Phone: ${cb.phone}` : "", cb.pet ? `Pet: ${cb.pet}` : "", cb.chatId ? `From chat ${cb.chatId}` : ""]
+      .filter(Boolean)
+      .join(" · "),
+    attachment_url: (cb.attachments || []).find((a) => a.url)?.url || "",
+    admin_direct_link: adminLink(`/callbacks?id=${cb.id}`),
+  }, options);
 }
 
 /* ---------------------------------------------------------------- */
@@ -820,7 +930,10 @@ export async function updateChatCase(displayId, patch, { action, note = "", acto
   const ok = await updateRow(TABLES.sessions, chat.dbId, columns);
   if (!ok) return { result: false };
   await addHistory("chat", chat.dbId, action, note, actor);
-  if (patch.assignedTo !== undefined) notifyIfReassigned("Chat", chat.id, chat.name, chat.assignedTo, patch.assignedTo);
+  if (patch.assignedTo !== undefined) {
+    notifyIfReassigned("Chat", chat.id, chat.name, chat.assignedTo, patch.assignedTo);
+    if (isNewAssignment(chat.assignedTo, patch.assignedTo)) chatAssignmentEmail(chat, patch.assignedTo, note);
+  }
   await refreshCareNavigator();
   return { result: true };
 }
@@ -895,7 +1008,10 @@ export async function updateCallback(displayId, patch, actor) {
   if (patch.status !== undefined) columns.status = patch.status;
   if (patch.assignedTo !== undefined) columns.assigned_to = ownerId(patch.assignedTo) || 0;
   const ok = await updateRow(TABLES.callbacks, cb.dbId, columns);
-  if (ok && patch.assignedTo !== undefined) notifyIfReassigned("Callback", cb.id, cb.name, cb.assignedTo, patch.assignedTo);
+  if (ok && patch.assignedTo !== undefined) {
+    notifyIfReassigned("Callback", cb.id, cb.name, cb.assignedTo, patch.assignedTo);
+    if (isNewAssignment(cb.assignedTo, patch.assignedTo)) requestAssignmentEmail(cb, patch.assignedTo);
+  }
   if (ok && patch.status !== undefined && patch.status !== cb.status) {
     await addHistory("callback", cb.dbId, `Status: ${patch.status}`, "", actor);
   }
@@ -1072,4 +1188,14 @@ export async function createBooking({ member, clinic, service, pet, date, time, 
     await refreshCareNavigator();
   }
   return { result: true, orderId, orderNo };
+}
+
+/** Test hook: the exact payload an assignment would send, built without posting it. */
+export function previewAssignmentEmail(kind, displayId, navigatorId, note = "") {
+  if (kind === "chat") {
+    const chat = findChat(displayId);
+    return chat ? chatAssignmentEmail(chat, navigatorId, note, { dryRun: true }) : null;
+  }
+  const cb = state.callbacks.find((c) => c.id === displayId);
+  return cb ? requestAssignmentEmail(cb, navigatorId, { dryRun: true }) : null;
 }
