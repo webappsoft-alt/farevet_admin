@@ -1140,23 +1140,52 @@ export async function createBooking({ member, clinic, service, pet, date, time, 
     service_id: [String(service.id)],
     amount: service.amount || 0,
   };
-  const res = await post({ type: "add_data", table_name: "orders", ...columns });
-  if (!isOk(res)) return { result: false, message: res?.message || "Booking could not be created." };
+  // The member's orders (get_data + own, like the website Bookings page).
+  const memberOrders = async () => {
+    try {
+      const list = await post({ type: "get_data", table_name: "orders", user_id: member.userId, own: 1 });
+      return (Array.isArray(list?.data) ? list.data : rowsOf(list)).map(unescapeRow);
+    } catch {
+      return null;
+    }
+  };
+  const before = new Set(((await memberOrders()) || []).map((r) => String(r.id)));
+  // The order this call created: new since `before`, same clinic + date.
+  const findCreated = async () =>
+    ((await memberOrders()) || [])
+      .filter((r) => !before.has(String(r.id)) && sameId(r.store_id, clinic.id) && String(r.booking_date) === date)
+      .sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
+
+  // booked_by_navigator_id: the updated api.php saves it (if the column exists)
+  // and emails the member a confirmation. An older api.php inserts every key as
+  // a column and fails on it, so retry once without it — but only after checking
+  // the first attempt really created nothing (a PHP warning can garble a
+  // successful response), so a booking is never duplicated.
+  let res = await post({ type: "add_data", table_name: "orders", ...columns, booked_by_navigator_id: me.id });
+  let order = null;
+  if (!isOk(res)) {
+    order = await findCreated();
+    if (!order) {
+      res = await post({ type: "add_data", table_name: "orders", ...columns });
+      if (!isOk(res)) {
+        order = await findCreated();
+        if (!order) return { result: false, message: res?.message || "Booking could not be created." };
+      }
+    }
+  }
 
   // Same follow-up the website booking does after a successful order.
   await post({ type: "update_data", table_name: "users", id: member.userId, consultation: "1" }).catch(() => null);
 
-  // add_data returns no id: re-read the member's orders (get_data + own, like the website Bookings page).
-  let order = null;
-  try {
-    const list = await post({ type: "get_data", table_name: "orders", user_id: member.userId, own: 1 });
-    const rows = (Array.isArray(list?.data) ? list.data : rowsOf(list)).map(unescapeRow);
+  // Updated api.php returns the new id; otherwise find it among the member's orders.
+  if (!order) {
+    const rows = (await memberOrders()) || [];
     order =
+      (res?.id && rows.find((r) => sameId(r.id, res.id))) ||
       rows
-        .filter((r) => sameId(r.store_id, clinic.id) && String(r.booking_date) === date)
-        .sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
-  } catch {
-    order = null;
+        .filter((r) => !before.has(String(r.id)) && sameId(r.store_id, clinic.id) && String(r.booking_date) === date)
+        .sort((a, b) => Number(b.id) - Number(a.id))[0] ||
+      null;
   }
   const orderId = order?.id ? String(order.id) : "";
   const orderNo = order?.order_no ? String(order.order_no) : "";
@@ -1187,7 +1216,9 @@ export async function createBooking({ member, clinic, service, pet, date, time, 
     await addHistory("chat", chat.dbId, "Booking created", `${orderNo ? `#${orderNo} · ` : ""}${service.name} at ${clinic.name}, ${date} ${time12}`, me);
     await refreshCareNavigator();
   }
-  return { result: true, orderId, orderNo };
+  // member_email_sent: 1 / 0 from the updated api.php; undefined on an older api.php.
+  const memberEmailSent = res && res.member_email_sent !== undefined ? Boolean(Number(res.member_email_sent)) : null;
+  return { result: true, orderId, orderNo, memberEmailSent };
 }
 
 /** Test hook: the exact payload an assignment would send, built without posting it. */

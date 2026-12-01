@@ -166,7 +166,9 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
       return;
     }
     message.success(
-      `Booking ${res.orderNo ? `#${res.orderNo} ` : ""}created${sourceChat ? " and confirmation sent in the chat" : ""}.`,
+      `Booking ${res.orderNo ? `#${res.orderNo} ` : ""}created${sourceChat ? " and confirmation sent in the chat" : ""}${
+        res.memberEmailSent === true ? " · confirmation email sent to the member" : res.memberEmailSent === false ? " · member email could not be sent" : ""
+      }.`,
     );
     onBooked?.(res);
     onClose?.();
