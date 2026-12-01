@@ -13,9 +13,9 @@ import {
 } from "../../api/careNavigatorApi";
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
 import BookingModal from "../careNavigator/BookingModal";
-import { StaffChip } from "../careNavigator/StaffAvatar";
+import StaffAvatar, { StaffChip } from "../careNavigator/StaffAvatar";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
-import { getCurrentStaff } from "../../lib/adminPermissions";
+import { getCurrentStaff, navigatorRoleInfo } from "../../lib/adminPermissions";
 import {
   CALLBACK_TIMES,
   CALLBACK_TIMEZONES,
@@ -774,12 +774,21 @@ export default function AskFareVetChat() {
                   ))}
                   <div className="cn-bubble-meta">
                     {m.role === "navigator" ? (
-                      <>
-                        <strong className="cn-meta-name">
-                          {String(m.senderId) === String(me.id) ? "You" : m.senderName || "Care Navigator"}
-                        </strong>
-                        <span className="cn-meta-role navigator">Care Navigator</span>
-                      </>
+                      (() => {
+                        // Photo + role from the sender's Sub-Admin profile (falls back to the
+                        // photo stored on the message when the profile isn't loaded).
+                        const sender = staff.find((s) => String(s.id) === String(m.senderId));
+                        const name = m.senderName || sender?.name || "Care Navigator";
+                        return (
+                          <>
+                            <StaffAvatar staff={{ name, image: sender?.image || m.senderImage || "" }} size={20} />
+                            <strong className="cn-meta-name">{String(m.senderId) === String(me.id) ? "You" : name}</strong>
+                            <span className="cn-meta-role navigator">
+                              {navigatorRoleInfo(sender?.navigatorRole)?.short || (String(m.senderId) === "0" ? "Admin" : "Care Navigator")}
+                            </span>
+                          </>
+                        );
+                      })()
                     ) : m.role === "guide" ? (
                       <>
                         <strong className="cn-meta-name">FareVet Guide</strong>

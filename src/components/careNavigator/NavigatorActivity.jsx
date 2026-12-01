@@ -91,7 +91,7 @@ export default function NavigatorActivity() {
         return {
           ...r,
           chatsHandled: r.chats.size,
-          person: person || { id: r.id, name: isMain ? "Super Admin" : `Staff #${r.id}`, email: "" },
+          person: person || { id: r.id, name: isMain ? "Super Admin" : `Removed staff #${r.id}`, email: "" },
           role: person?.navigatorRole || "",
           isMain,
         };

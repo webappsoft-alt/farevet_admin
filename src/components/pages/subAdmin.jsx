@@ -156,7 +156,17 @@ const SubAdmin = () => {
     return pagesOptions.filter(option => !selectedValues.includes(option.value));
   };
 
+  // Members see the navigator's display name on every reply, so it is required for navigator roles.
+  const profileMissing = () => {
+    if (isNavigator && !profileName.trim()) {
+      message.error("Please enter the navigator's display name (shown to members in Ask FareVet chat).");
+      return true;
+    }
+    return false;
+  };
+
   const handleSubmit = async (value) => {
+    if (profileMissing()) return;
     setIsProcessing(true)
     const body = new FormData();
     body.append("type", "add_data");
@@ -173,6 +183,11 @@ const SubAdmin = () => {
         if (res) {
           message.success("Sub-admin Added Successfully"); invalidateCurrentStaff(); invalidateStaffDirectory();
           form.resetFields();
+          // Next "Add" must start empty (the reset effect only runs when the edited row changes).
+          setselectPages([]);
+          setRole("sub_admin");
+          setProfileName("");
+          setProfileImage("");
           handleFetchAdmin()
           setModalOpen(false)
         } else {
@@ -188,6 +203,7 @@ const SubAdmin = () => {
   }
 
   const handleSubmit2 = async (value) => {
+    if (profileMissing()) return;
     setIsProcessing(true)
     const body = new FormData();
     body.append("type", "update_data");
@@ -502,11 +518,13 @@ const SubAdmin = () => {
                 </span>
               </div>
             </div>
-            <span className="plusJakara_medium">Navigator name</span>
+            <span className="plusJakara_medium">
+              Navigator display name{isNavigator ? <span style={{ color: "#d4380d" }}> *</span> : null}
+            </span>
             <Input
               size="large"
               className="plusJakara_regular mb-3 mt-1"
-              placeholder="e.g. Jane Doe"
+              placeholder="e.g. Jane Doe (shown to members on every reply)"
               maxLength={80}
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
@@ -585,7 +603,7 @@ const SubAdmin = () => {
               className="px-4 py-2 text_white rounded-3 bg_dark plusJakara_medium"
             >
               {isEditMode ? (
-                isProcessing2 ? (
+                isProcessing ? (
                   <Spinner color="inherit" size={16} />
                 ) : (
                   "Update"

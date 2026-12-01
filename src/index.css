@@ -28,3 +28,7 @@ body {
 .ant-btn-primary {
   background-color: #1677ff;
 }
+/* Same reset hit default buttons (e.g. Modal "Cancel"): keep them white. */
+.ant-btn-default {
+  background-color: #fff;
+}
