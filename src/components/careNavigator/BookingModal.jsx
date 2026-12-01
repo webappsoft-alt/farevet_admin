@@ -17,7 +17,10 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-const EMPTY = { date: "", time: "", petId: "", serviceId: "", note: "", status: "processing" };
+const EMPTY = { date: "", time: "", petId: "", serviceId: "", customService: "", customPrice: "", note: "", status: "processing" };
+
+/** Service <select> value for a service the clinic doesn't list ("Other" → typed name). */
+const OTHER_SERVICE = "other";
 
 /**
  * "Create booking / Send booking confirmation".
@@ -115,7 +118,15 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
   };
 
   const pet = pets.find((p) => p.id === form.petId) || null;
-  const service = services.find((s) => s.id === form.serviceId) || null;
+  const isOther = form.serviceId === OTHER_SERVICE;
+  const customPrice = String(form.customPrice || "").replace(/[$,\s]/g, "");
+  const customPriceValid = customPrice === "" || (/^\d+(\.\d{1,2})?$/.test(customPrice) && Number(customPrice) >= 0);
+  // "Other": the typed service name (never the literal "other") and optional price.
+  const service = isOther
+    ? form.customService.trim()
+      ? { id: "", name: form.customService.trim(), amount: customPriceValid && customPrice ? Number(customPrice) : 0, petType: "", custom: true }
+      : null
+    : services.find((s) => s.id === form.serviceId) || null;
   // Services listed for another species are hidden once a pet is chosen.
   const petServices = useMemo(() => {
     const species = String(pet?.species || "").toLowerCase();
@@ -134,7 +145,11 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
 
   const detailsError = !sourceChat
     ? "Choose the member."
-    : !service
+    : isOther && !form.customService.trim()
+      ? "Enter the custom service name."
+      : isOther && !customPriceValid
+        ? "Enter a valid price (e.g. 120 or 120.50), or leave it empty."
+        : !service
       ? "Choose a service."
       : !form.date
         ? "Choose a date."
@@ -300,7 +315,7 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
                   onChange={(e) => setForm({ ...form, serviceId: e.target.value })}
                   disabled={loadingServices}
                 >
-                  <option value="">{loadingServices ? "Loading services…" : petServices.length ? "Select service" : "No services listed"}</option>
+                  <option value="">{loadingServices ? "Loading services…" : "Select service"}</option>
                   {petServices.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -308,8 +323,39 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
                       {s.amount ? ` · ${money(s.amount, { cents: true })}` : ""}
                     </option>
                   ))}
+                  <option value={OTHER_SERVICE}>Other</option>
                 </select>
               </label>
+              {isOther ? (
+                <>
+                  <label className="cn-field">
+                    <span>
+                      Custom service name <span style={{ color: "#d4380d" }}>*</span>
+                    </span>
+                    <input
+                      autoFocus
+                      required
+                      maxLength={150}
+                      value={form.customService}
+                      onChange={(e) => setForm({ ...form, customService: e.target.value })}
+                      placeholder="Enter the service booked for the member"
+                      aria-label="Custom service name"
+                    />
+                  </label>
+                  <label className="cn-field">
+                    <span>Price (optional)</span>
+                    <input
+                      inputMode="decimal"
+                      maxLength={12}
+                      value={form.customPrice}
+                      onChange={(e) => setForm({ ...form, customPrice: e.target.value })}
+                      placeholder="e.g. 120.00"
+                      aria-label="Price"
+                      aria-invalid={!customPriceValid}
+                    />
+                  </label>
+                </>
+              ) : null}
               <label className="cn-field">
                 <span>Date</span>
                 <input type="date" min={todayIso()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
@@ -337,8 +383,7 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
             </div>
             {!loadingServices && !services.length ? (
               <p className="cn-booking-warn">
-                This clinic has no services listed in FareVet, so it can’t be booked here. Choose another clinic or add the service
-                under Services first.
+                This clinic has no services listed in FareVet. Choose “Other” to type the service you booked for the member.
               </p>
             ) : null}
             <label className="cn-field">
@@ -388,6 +433,7 @@ function BookingModalBody({ open, onClose, chat = null, onBooked }) {
               <dd>
                 {service.name}
                 {service.amount ? ` · ${money(service.amount, { cents: true })}` : ""}
+                {service.custom ? <small> · Other (not a listed FareVet service)</small> : null}
               </dd>
               <dt>When</dt>
               <dd>

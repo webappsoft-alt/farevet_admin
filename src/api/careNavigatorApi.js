@@ -217,9 +217,10 @@ const staffName = (id) => {
  */
 function senderProfile(staff) {
   const row = (staffCache || []).find((s) => sameId(s.id, staff?.id));
-  const generic = ["Admin", "Care Navigator", "Sub Admin"].includes(staff?.name);
-  const name = staff?.hasProfileName || !generic ? staff?.name : row?.name || staff?.name;
-  return { kind: "sender", name: name || "Care Navigator", image: staff?.image || row?.image || "" };
+  // Only a display name set in Sub-Admin is shown to members. Without one, never
+  // fall back to the email prefix (e.g. "brand.mustard"): use the generic title.
+  const name = staff?.hasProfileName ? staff.name : row?.hasProfileName ? row.name : "Care Navigator";
+  return { kind: "sender", name, image: staff?.image || row?.image || "" };
 }
 
 const GENERIC_NAMES = ["", "Admin", "Care Navigator", "Sub Admin", "FareVet Care Navigator"];
@@ -1062,7 +1063,13 @@ function mapClinic(b) {
 export async function searchClinics(query) {
   const q = String(query || "").trim();
   if (q.length < 2) return [];
-  const res = await post({ type: "get_list", table_name: "businesses", search: q, page: 1 });
+  const res = await post({
+    type: "get_list",
+    table_name: "businesses",
+    search: q,
+    page: 1,
+    navigator_clinic_search: 1,
+  });
   return rowsOf(res).map(unescapeRow).map(mapClinic);
 }
 
@@ -1137,9 +1144,18 @@ export async function createBooking({ member, clinic, service, pet, date, time, 
     to_id: clinic.managed ? clinic.id : "0",
     pet_id: pet?.id || 0,
     order_type: "service",
-    service_id: [String(service.id)],
+    // "Other": no listed service; the typed name goes in custom_service_name.
+    service_id: service.custom ? [] : [String(service.id)],
     amount: service.amount || 0,
   };
+  // Keys only the updated api.php understands (it drops them if the columns are missing).
+  const extras = { booked_by_navigator_id: me.id };
+  if (service.custom) extras.custom_service_name = service.name;
+  // Older api.php (fails on unknown keys): same booking without them; the custom
+  // service name is kept as the note's first line, the convention api.php uses too.
+  const legacyColumns = service.custom
+    ? { ...columns, note: `Service: ${service.name}${columns.note ? `\n${columns.note}` : ""}` }
+    : columns;
   // The member's orders (get_data + own, like the website Bookings page).
   const memberOrders = async () => {
     try {
@@ -1161,12 +1177,12 @@ export async function createBooking({ member, clinic, service, pet, date, time, 
   // a column and fails on it, so retry once without it — but only after checking
   // the first attempt really created nothing (a PHP warning can garble a
   // successful response), so a booking is never duplicated.
-  let res = await post({ type: "add_data", table_name: "orders", ...columns, booked_by_navigator_id: me.id });
+  let res = await post({ type: "add_data", table_name: "orders", ...columns, ...extras });
   let order = null;
   if (!isOk(res)) {
     order = await findCreated();
     if (!order) {
-      res = await post({ type: "add_data", table_name: "orders", ...columns });
+      res = await post({ type: "add_data", table_name: "orders", ...legacyColumns });
       if (!isOk(res)) {
         order = await findCreated();
         if (!order) return { result: false, message: res?.message || "Booking could not be created." };
