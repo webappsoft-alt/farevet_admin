@@ -21,6 +21,7 @@ import {
 import NavigatorRoleBadge from "../careNavigator/NavigatorRoleBadge";
 import { uploadFile } from "../../api/careNavigatorApi";
 import StaffAvatar from "../careNavigator/StaffAvatar";
+import useStaffDirectory from "../careNavigator/useStaffDirectory";
 import { invalidateCurrentStaff } from "../careNavigator/useCurrentStaff";
 import { invalidateStaffDirectory } from "../careNavigator/useStaffDirectory";
 
@@ -36,6 +37,8 @@ const ROLE_OPTIONS = [
 /** "sub_admin" or one of the three Ask FareVet navigator roles. */
 const roleOfRow = (row) => getNavigatorRole(row) || "sub_admin";
 const SubAdmin = () => {
+  // Live staff list (duplicate-email rows merged) to flag accounts that share an email.
+  const staffDirectory = useStaffDirectory();
   // states-------
   const [isProcessing, setIsProcessing] = useState(false);
   const [isProcessing2, setIsProcessing2] = useState(false);
@@ -315,6 +318,21 @@ const SubAdmin = () => {
               <div className="plusJakara_semibold" style={{ fontSize: 13 }}>
                 {profile.name || <span style={{ color: "#9aa0ae" }}>No name set</span>}
               </div>
+              {(() => {
+                // Another account with the same email has the profile: chats from this
+                // account show that profile, but this row should be cleaned up.
+                const live = staffDirectory.find((s) => String(s.id) === String(row?.id));
+                const primary = live?.duplicateOf ? staffDirectory.find((s) => String(s.id) === String(live.duplicateOf)) : null;
+                return primary ? (
+                  <div
+                    className="plusJakara_medium"
+                    title="Same email as another Sub-Admin account. Members see that account's name and photo for this one too. Delete this duplicate or give it its own profile."
+                    style={{ fontSize: 11, color: "#a15c00", background: "#fff4df", borderRadius: 12, padding: "1px 8px", display: "inline-block", marginTop: 2 }}
+                  >
+                    Duplicate of {primary.name} (#{primary.id})
+                  </div>
+                ) : null;
+              })()}
               <div className="plusJakara_regular" style={{ fontSize: 12, color: "#6b7084" }}>{row?.email}</div>
             </div>
           </div>

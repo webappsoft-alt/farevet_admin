@@ -1,31 +1,33 @@
 import { useEffect, useState } from "react";
-import { getStaffDirectory } from "../../api/careNavigatorApi";
+import { getStaffSnapshot, refreshStaffDirectory, subscribeStaffDirectory } from "../../api/careNavigatorApi";
 import { getCurrentStaff } from "../../lib/adminPermissions";
 
-let cache = null;
-let inflight = null;
+// Assignee lists leave out the main admin (admin.id 0 means "unassigned" in the case tables).
+const assignable = (list) => (list || []).filter((s) => String(s.id) !== "0");
 
-/** Refetch on next use (e.g. after a navigator's name / photo changes). */
+/** Reload the live staff list now (e.g. right after a navigator's name / photo changes). */
 export function invalidateStaffDirectory() {
-  cache = null;
-  inflight = null;
+  refreshStaffDirectory().catch(() => {});
 }
 
-/** Staff who can own cases (live `admin` table), cached for the session. */
+/**
+ * Staff who can own cases, from the live `admin` table. One shared list for the
+ * whole panel: it is re-read on every full Care Navigator refresh (~20 s) and
+ * after Sub-Admin edits, and every component using this hook re-renders when a
+ * name, photo or role changes — no per-page stale copies.
+ */
 export default function useStaffDirectory() {
-  const [staff, setStaff] = useState(() => cache || [getCurrentStaff()]);
+  const [staff, setStaff] = useState(() => {
+    const snapshot = getStaffSnapshot();
+    return snapshot ? assignable(snapshot) : [getCurrentStaff()];
+  });
 
   useEffect(() => {
-    let alive = true;
-    if (cache) return undefined;
-    inflight = inflight || getStaffDirectory();
-    inflight.then((list) => {
-      cache = list;
-      if (alive) setStaff(list);
-    });
-    return () => {
-      alive = false;
-    };
+    const unsubscribe = subscribeStaffDirectory((list) => setStaff(assignable(list)));
+    const snapshot = getStaffSnapshot();
+    if (snapshot) setStaff(assignable(snapshot));
+    else refreshStaffDirectory().catch(() => {});
+    return unsubscribe;
   }, []);
 
   return staff;

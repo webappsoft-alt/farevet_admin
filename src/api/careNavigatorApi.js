@@ -215,6 +215,17 @@ const staffName = (id) => {
  * row (profile name / email name + photo) over the stored login data, which may
  * have no name (it would otherwise fall back to the role, "Care Navigator").
  */
+/** Name from the live staff directory (duplicate-email rows merged), or "". */
+function liveStaffName(id) {
+  const row = (staffCache || []).find((s) => sameId(s.id, id));
+  return row && row.hasProfileName ? row.name : "";
+}
+
+/** Photo URL from the live staff directory, or "". */
+function liveStaffImage(id) {
+  return (staffCache || []).find((s) => sameId(s.id, id))?.image || "";
+}
+
 function senderProfile(staff) {
   const row = (staffCache || []).find((s) => sameId(s.id, staff?.id));
   // Only a display name set in Sub-Admin is shown to members. Without one, never
@@ -300,10 +311,24 @@ function mapMessage(row) {
     id: String(row.id),
     sessionId: String(row.session_id ?? ""),
     role,
-    // Older replies stored the generic "Care Navigator"; resolve the real sender instead.
-    senderName: role === "navigator" ? navigatorName(senderMeta(row.attachments)?.name, row.sender_id) : "",
+    // Live profile first (api.php resolves the current admin / users row on every
+    // read); the snapshot stored on the message is only a last resort.
+    senderName:
+      role === "navigator"
+        ? Number(row.sender_has_profile) === 1
+          ? String(row.sender_name)
+          : liveStaffName(row.sender_id) || navigatorName(senderMeta(row.attachments)?.name, row.sender_id)
+        : role === "member"
+          ? String(row.sender_name || "")
+          : "",
     senderId: String(row.sender_id ?? ""),
-    senderImage: role === "navigator" ? senderMeta(row.attachments)?.image || "" : "",
+    senderImage:
+      role === "navigator"
+        ? String(row.sender_image || "") || liveStaffImage(row.sender_id) || senderMeta(row.attachments)?.image || ""
+        : role === "member"
+          ? String(row.sender_image || "")
+          : "",
+    senderRoleLabel: role === "navigator" ? String(row.sender_role_label || "") : "",
     text: row.message || "",
     attachments: mapAttachments(row.attachments),
     booking: bookingMeta(row.attachments),
@@ -340,7 +365,9 @@ function mapSession(row, { user, pet, messages, history, reports }) {
     id: `CH-${dbId}`,
     dbId,
     userId: String(row.user_id || ""),
-    name: user?.name || user?.email || `Member #${row.user_id || dbId}`,
+    // Live member profile: api.php's member_name / row.user (joined on every read), then the lookup.
+    name: String(row.member_name || "").trim() || user?.name || user?.email || `Member #${row.user_id || dbId}`,
+    memberImage: String(row.member_image || "") || (user?.image ? adminImageUrl(user.image) : ""),
     email: user?.email || "",
     phone: user?.phone || "",
     zip: row.zip_code || "",
@@ -348,7 +375,8 @@ function mapSession(row, { user, pet, messages, history, reports }) {
     pet: { ...petInfo(pet), id: row.pet_id || pet?.id || "" },
     status: row.status || "New",
     assignedTo: ownerId(row.assigned_to),
-    assignedName: ownerId(row.assigned_to) ? staffName(row.assigned_to) : "Unassigned",
+    assignedName: ownerId(row.assigned_to) ? liveStaffName(row.assigned_to) || String(row.assigned_name || "") || staffName(row.assigned_to) : "Unassigned",
+    assignedImage: ownerId(row.assigned_to) ? liveStaffImage(row.assigned_to) || String(row.assigned_image || "") : "",
     priority: row.priority || "Normal",
     flagged: truthy(row.flagged),
     unread: truthy(row.unread_admin) ? 1 : 0,
@@ -399,7 +427,8 @@ function mapCallback(row, { pet, notes }) {
     attachments: mapAttachments(row.attachments),
     status: row.status || "Requested",
     assignedTo: ownerId(row.assigned_to),
-    assignedName: ownerId(row.assigned_to) ? staffName(row.assigned_to) : "Unassigned",
+    assignedName: ownerId(row.assigned_to) ? liveStaffName(row.assigned_to) || String(row.assigned_name || "") || staffName(row.assigned_to) : "Unassigned",
+    assignedImage: ownerId(row.assigned_to) ? liveStaffImage(row.assigned_to) || String(row.assigned_image || "") : "",
     notes,
     created: new Date(toIso(row.created_at)).getTime(),
   };
@@ -458,7 +487,8 @@ function rebuild() {
   const chats = raw.sessions
     .map((row) =>
       mapSession(row, {
-        user: lookups.users.get(String(row.user_id)),
+        // row.user is joined live by api.php on every read; the lookup cache is only a fallback.
+        user: row.user && typeof row.user === "object" ? row.user : lookups.users.get(String(row.user_id)),
         pet: lookups.pets.get(String(row.pet_id)),
         messages: messagesFor(row.id),
         history: historyFor("chat", row.id),
@@ -514,10 +544,11 @@ export async function refreshCareNavigator({ light = false } = {}) {
     full ? fetchAll(TABLES.history).catch(() => null) : Promise.resolve(null),
     fetchAll(TABLES.notifications, { recipient_admin_id: me.id }).catch(() => null),
     full ? fetchAll(TABLES.messages).catch(() => null) : Promise.resolve(null),
-    staffCache ? Promise.resolve(staffCache) : getStaffDirectory({ includeMain: true }),
+    // Live profiles: re-read the admin table on every full refresh (~20 s).
+    full || !staffCache ? getStaffDirectory({ includeMain: true }).catch(() => staffCache) : Promise.resolve(staffCache),
   ])
     .then(async ([sessions, callbacks, reports, history, notifications, messages, staff]) => {
-      staffCache = staff;
+      setStaffCache(staff);
       await resolveLookups(sessions, callbacks);
       let nextMessages = messages ? messages.map(mapMessage) : raw.messages;
       if (!messages) {
@@ -569,6 +600,9 @@ export async function refreshCareNavigator({ light = false } = {}) {
 let pollTick = 0;
 
 function pollOnce() {
+  // Hidden tab: skip (the focus / visibility handler refreshes on return), so
+  // background admin tabs don't keep api.php busy every 4 seconds.
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   pollTick += 1;
   // Light poll every tick; full refresh every FULL_EVERY ticks (~20 s).
   refreshCareNavigator({ light: pollTick % FULL_EVERY !== 0 });
@@ -812,7 +846,82 @@ export async function getStaffDirectory({ includeMain = false } = {}) {
   } catch {
     // keep what we have
   }
-  return Array.from(staff.values());
+  return mergeDuplicateEmailProfiles(Array.from(staff.values()));
+}
+
+/**
+ * Several admin rows can share one email (e.g. an old account with no profile
+ * and a newer one with name + photo). A row missing its name / photo borrows it
+ * from the most complete row with the same email — name first, then photo, then
+ * newest id — the same rule api.php uses for members, so every screen shows one
+ * profile per person. `duplicateOf` marks the incomplete row (Sub-Admin shows it).
+ */
+function mergeDuplicateEmailProfiles(list) {
+  const byEmail = new Map();
+  list.forEach((s) => {
+    const key = String(s.email || "").trim().toLowerCase();
+    if (!key) return;
+    if (!byEmail.has(key)) byEmail.set(key, []);
+    byEmail.get(key).push(s);
+  });
+  return list.map((s) => {
+    const key = String(s.email || "").trim().toLowerCase();
+    const siblings = (byEmail.get(key) || []).filter((o) => o.id !== s.id);
+    if (!siblings.length || (s.hasProfileName && s.image)) return s;
+    const best = [...siblings].sort(
+      (a, b) =>
+        Number(Boolean(b.hasProfileName)) - Number(Boolean(a.hasProfileName)) ||
+        Number(Boolean(b.image)) - Number(Boolean(a.image)) ||
+        Number(b.id) - Number(a.id),
+    )[0];
+    if (!best || (!best.hasProfileName && !best.image)) return s;
+    return {
+      ...s,
+      name: s.hasProfileName ? s.name : best.hasProfileName ? best.name : s.name,
+      hasProfileName: s.hasProfileName || Boolean(best.hasProfileName),
+      image: s.image || best.image || "",
+      navigatorRole: s.navigatorRole || best.navigatorRole || "",
+      duplicateOf: !s.hasProfileName && best.hasProfileName ? best.id : s.duplicateOf || "",
+    };
+  });
+}
+
+/* Live staff list shared by every screen (assignee dropdowns, chips, chat). */
+const staffListeners = new Set();
+let staffSignature = "";
+
+/** Current staff list (main admin included), or null before the first load. */
+export const getStaffSnapshot = () => staffCache;
+
+/** Subscribe to staff list changes (name / photo / role edits). Returns unsubscribe. */
+export function subscribeStaffDirectory(fn) {
+  staffListeners.add(fn);
+  return () => staffListeners.delete(fn);
+}
+
+function setStaffCache(list) {
+  if (!Array.isArray(list)) return;
+  staffCache = list;
+  const signature = list.map((s) => `${s.id}|${s.name}|${s.image}|${s.navigatorRole}|${s.email}`).join("~");
+  if (signature === staffSignature) return;
+  staffSignature = signature;
+  staffListeners.forEach((fn) => fn(list));
+}
+
+/** Reload the live staff list now (e.g. right after a Sub-Admin edit). Concurrent calls share one request. */
+let staffInflight = null;
+export function refreshStaffDirectory() {
+  staffInflight =
+    staffInflight ||
+    getStaffDirectory({ includeMain: true })
+      .then((list) => {
+        setStaffCache(list);
+        return list;
+      })
+      .finally(() => {
+        staffInflight = null;
+      });
+  return staffInflight;
 }
 
 /* ---------------------------------------------------------------- */

@@ -1,35 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
-import { getStaffDirectory } from "../../api/careNavigatorApi";
+import { getStaffSnapshot, refreshStaffDirectory, subscribeStaffDirectory } from "../../api/careNavigatorApi";
 import { getCurrentStaff } from "../../lib/adminPermissions";
 
-// The full admin list, including the main admin (id 0), which assignee lists leave out.
-let cache = null;
-let inflight = null;
-
-/** Refetch after editing a profile in Sub-Admin so the header / footer update. */
+/** Reload after editing a profile in Sub-Admin so the header / footer update. */
 export function invalidateCurrentStaff() {
-  cache = null;
-  inflight = null;
+  refreshStaffDirectory().catch(() => {});
 }
 
 /**
  * The logged-in staff identity, using the live `admin` row (profile name, photo,
- * email) when it has more than the stored login response.
+ * email) from the shared live staff list, so a name / photo change shows in the
+ * header and sidebar without logging out (the login response is a snapshot).
  */
 export default function useCurrentStaff() {
-  const [staff, setStaff] = useState(cache || []);
+  const [staff, setStaff] = useState(() => getStaffSnapshot() || []);
 
   useEffect(() => {
-    let alive = true;
-    if (cache) return undefined;
-    inflight = inflight || getStaffDirectory({ includeMain: true });
-    inflight.then((list) => {
-      cache = list;
-      if (alive) setStaff(list);
-    });
-    return () => {
-      alive = false;
-    };
+    const unsubscribe = subscribeStaffDirectory((list) => setStaff(list));
+    const snapshot = getStaffSnapshot();
+    if (snapshot) setStaff(snapshot);
+    else refreshStaffDirectory().catch(() => {});
+    return unsubscribe;
   }, []);
 
   return useMemo(() => {
