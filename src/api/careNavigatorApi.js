@@ -45,9 +45,15 @@ export const TABLES = {
 };
 
 /** Global background poll (bell, sidebar counters, My Work, inboxes). */
-const LIST_POLL_MS = 4000;
-/** Every Nth poll also reloads reports, history and messages (~20 s). */
+const LIST_POLL_MS = 10000;
+/** Every Nth poll also reloads reports, history and messages (~50 s at a 10 s poll). */
 const FULL_EVERY = 5;
+
+/**
+ * Session ids whose thread is open and polled by useChatThreadPolling (id → mount
+ * count). The light poll skips them so the open chat is not fetched twice per tick.
+ */
+const openThreadSessions = new Map();
 const PAGE_LIMIT = 200;
 
 /* ---------------------------------------------------------------- */
@@ -544,7 +550,7 @@ export async function refreshCareNavigator({ light = false } = {}) {
     full ? fetchAll(TABLES.history).catch(() => null) : Promise.resolve(null),
     fetchAll(TABLES.notifications, { recipient_admin_id: me.id }).catch(() => null),
     full ? fetchAll(TABLES.messages).catch(() => null) : Promise.resolve(null),
-    // Live profiles: re-read the admin table on every full refresh (~20 s).
+    // Live profiles: re-read the admin table on every full refresh (~50 s).
     full || !staffCache ? getStaffDirectory({ includeMain: true }).catch(() => staffCache) : Promise.resolve(staffCache),
   ])
     .then(async ([sessions, callbacks, reports, history, notifications, messages, staff]) => {
@@ -554,7 +560,11 @@ export async function refreshCareNavigator({ light = false } = {}) {
       if (!messages) {
         // Light poll: refresh threads with unread member messages so previews and
         // alert keys (latest member message id) are current without loading everything.
-        const unreadIds = sessions.filter((s) => truthy(s.unread_admin)).map((s) => String(s.id));
+        // The open thread is already polled by useChatThreadPolling — skip it here.
+        const unreadIds = sessions
+          .filter((s) => truthy(s.unread_admin))
+          .map((s) => String(s.id))
+          .filter((id) => !openThreadSessions.has(id));
         if (unreadIds.length) {
           const fresh = await Promise.all(
             unreadIds.map((id) =>
@@ -601,10 +611,10 @@ let pollTick = 0;
 
 function pollOnce() {
   // Hidden tab: skip (the focus / visibility handler refreshes on return), so
-  // background admin tabs don't keep api.php busy every 4 seconds.
+  // background admin tabs don't keep api.php busy every 10 seconds.
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   pollTick += 1;
-  // Light poll every tick; full refresh every FULL_EVERY ticks (~20 s).
+  // Light poll every tick; full refresh every FULL_EVERY ticks (~50 s).
   refreshCareNavigator({ light: pollTick % FULL_EVERY !== 0 });
 }
 
@@ -979,15 +989,26 @@ export async function loadChatMessages(displayId) {
 export function useChatThreadPolling(displayId, intervalMs = 4000) {
   useEffect(() => {
     if (!displayId) return undefined;
+    const sessionId = idOf(displayId);
+    if (sessionId) openThreadSessions.set(sessionId, (openThreadSessions.get(sessionId) || 0) + 1);
     const tick = () => loadChatMessages(displayId);
+    // Hidden tab: skip (same rule as the global poll); onWake refreshes on return.
+    const pollTick = () => {
+      if (document.visibilityState === "visible") tick();
+    };
     const onWake = () => {
       if (document.visibilityState !== "hidden") tick();
     };
     tick();
-    const t = setInterval(tick, intervalMs);
+    const t = setInterval(pollTick, intervalMs);
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
     return () => {
+      if (sessionId) {
+        const left = (openThreadSessions.get(sessionId) || 1) - 1;
+        if (left > 0) openThreadSessions.set(sessionId, left);
+        else openThreadSessions.delete(sessionId);
+      }
       clearInterval(t);
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);

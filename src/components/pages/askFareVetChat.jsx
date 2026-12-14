@@ -32,7 +32,7 @@ import {
 } from "../../lib/careNavigator";
 import "../careNavigator/careNavigator.scss";
 
-const INBOX_FILTERS = ["All", "Active", "Flagged", "Closed"];
+const INBOX_FILTERS = ["All", "Active", "Flagged", "Closed", "Assigned"];
 const MAX_FILES = 3;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_FILE = /\.(pdf|png|jpe?g|webp|txt|docx?|xlsx?|csv)$/i;
@@ -571,9 +571,11 @@ export default function AskFareVetChat() {
       if (inboxFilter === "Active") return t.status !== "Closed";
       if (inboxFilter === "Closed") return t.status === "Closed";
       if (inboxFilter === "Flagged") return t.flagged;
+      // Only chats assigned to the logged-in staff member (unassigned = "").
+      if (inboxFilter === "Assigned") return Boolean(t.assignedTo) && String(t.assignedTo) === String(me.id);
       return true;
     });
-  }, [chats, search, inboxFilter]);
+  }, [chats, search, inboxFilter, me.id]);
 
   useEffect(() => {
     if (chat?.unread) markChatRead(chat.id);
