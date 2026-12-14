@@ -14,6 +14,7 @@ import {
 import SavingsReportModal from "../careNavigator/SavingsReportModal";
 import BookingModal from "../careNavigator/BookingModal";
 import StaffAvatar, { StaffChip } from "../careNavigator/StaffAvatar";
+import farevetGuideAvatar from "../assets/png/farevet-guide.jpeg";
 import useStaffDirectory, { staffName } from "../careNavigator/useStaffDirectory";
 import { getCurrentStaff, navigatorRoleInfo } from "../../lib/adminPermissions";
 import {
@@ -793,6 +794,7 @@ export default function AskFareVetChat() {
                       })()
                     ) : m.role === "guide" ? (
                       <>
+                        <StaffAvatar staff={{ name: "FareVet Guide", image: farevetGuideAvatar }} size={20} />
                         <strong className="cn-meta-name">FareVet Guide</strong>
                         <span className="cn-meta-role">Automated</span>
                       </>
